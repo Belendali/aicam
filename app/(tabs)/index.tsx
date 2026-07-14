@@ -1,4 +1,4 @@
-import { useState, useRef } from "react";
+import { useState, useRef, useCallback } from "react";
 import {
   View,
   Text,
@@ -7,309 +7,563 @@ import {
   Dimensions,
   Platform,
   Image,
+  ScrollView,
+  ActivityIndicator,
+  Alert,
 } from "react-native";
-import { router } from "expo-router";
+import { useFocusEffect } from "expo-router";
+import { CameraView, useCameraPermissions } from "expo-camera";
 import * as ImagePicker from "expo-image-picker";
 import * as Haptics from "expo-haptics";
+import * as FileSystem from "expo-file-system/legacy";
 import { IconSymbol } from "@/components/ui/icon-symbol";
 import { useColors } from "@/hooks/use-colors";
+import { trpc } from "@/lib/trpc";
 
-const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get("window");
-const VIEWFINDER_SIZE = SCREEN_WIDTH * 0.92;
+const { width: SCREEN_WIDTH } = Dimensions.get("window");
 
 export default function CameraScreen() {
   const colors = useColors();
-  const [flashOn, setFlashOn] = useState(false);
+  const [permission, requestPermission] = useCameraPermissions();
+  const [facing, setFacing] = useState<"back" | "front">("back");
   const [isCapturing, setIsCapturing] = useState(false);
+  const [isCameraActive, setIsCameraActive] = useState(true);
 
+  // 拍摄/选图后的状态
+  const [capturedUri, setCapturedUri] = useState<string | null>(null);
+  const [generatedImages, setGeneratedImages] = useState<string[]>([]);
+  const [isGenerating, setIsGenerating] = useState(false);
+
+  const cameraRef = useRef<CameraView>(null);
+
+  // 页面聚焦时激活相机，离开时关闭
+  useFocusEffect(
+    useCallback(() => {
+      setIsCameraActive(true);
+      return () => setIsCameraActive(false);
+    }, [])
+  );
+
+  // tRPC mutation
+  const generateMutation = trpc.ai.generateVariants.useMutation({
+    onSuccess: (data: { generatedImages: string[] }) => {
+      setGeneratedImages(data.generatedImages);
+      setIsGenerating(false);
+      if (Platform.OS !== "web") {
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      }
+    },
+    onError: (err: unknown) => {
+      console.error("AI generation error:", err);
+      setIsGenerating(false);
+      Alert.alert("生成失败", "AI 生成遇到问题，请重试");
+    },
+  });
+
+  // 将图片 URI 转成 base64 data URL（服务端需要）
+  const toBase64DataUrl = async (uri: string): Promise<string> => {
+    if (uri.startsWith("data:")) return uri;
+    if (Platform.OS === "web") {
+      // web 上 uri 已经是 base64
+      return uri;
+    }
+    const base64 = await FileSystem.readAsStringAsync(uri, {
+      encoding: FileSystem.EncodingType.Base64,
+    });
+    return `data:image/jpeg;base64,${base64}`;
+  };
+
+  // 触发 AI 生成
+  const startGeneration = async (uri: string) => {
+    setIsGenerating(true);
+    setGeneratedImages([]);
+    try {
+      const imageUri = await toBase64DataUrl(uri);
+      generateMutation.mutate({ imageUri });
+    } catch (e) {
+      console.error("Failed to read image:", e);
+      setIsGenerating(false);
+      Alert.alert("读取图片失败", "请重试");
+    }
+  };
+
+  // 拍照
+  const handleCapture = async () => {
+    if (isCapturing || !cameraRef.current) return;
+    setIsCapturing(true);
+    if (Platform.OS !== "web") {
+      await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    }
+    try {
+      const photo = await cameraRef.current.takePictureAsync({
+        quality: 0.85,
+        base64: false,
+        skipProcessing: false,
+      });
+      if (photo?.uri) {
+        setCapturedUri(photo.uri);
+        await startGeneration(photo.uri);
+      }
+    } catch (e) {
+      console.error("Take picture error:", e);
+      Alert.alert("拍照失败", "请重试");
+    } finally {
+      setIsCapturing(false);
+    }
+  };
+
+  // 从相册选图
   const handlePickImage = async () => {
     const result = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ["images"],
       allowsEditing: false,
       quality: 0.9,
     });
-
     if (!result.canceled && result.assets[0]) {
-      const imageUri = result.assets[0].uri;
-      router.push({
-        pathname: "/processing",
-        params: { imageUri },
-      });
+      const uri = result.assets[0].uri;
+      setCapturedUri(uri);
+      await startGeneration(uri);
     }
   };
 
-  const handleCapture = async () => {
-    if (isCapturing) return;
-    setIsCapturing(true);
-
-    if (Platform.OS !== "web") {
-      await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    }
-
-    // 在 Demo 中，直接打开图库选择照片
-    const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ["images"],
-      allowsEditing: false,
-      quality: 0.9,
-    });
-
-    setIsCapturing(false);
-
-    if (!result.canceled && result.assets[0]) {
-      const imageUri = result.assets[0].uri;
-      router.push({
-        pathname: "/processing",
-        params: { imageUri },
-      });
-    }
+  // 重新拍摄
+  const handleRetake = () => {
+    setCapturedUri(null);
+    setGeneratedImages([]);
+    setIsGenerating(false);
   };
 
-  const toggleFlash = () => {
-    setFlashOn((prev) => !prev);
-    if (Platform.OS !== "web") {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    }
-  };
+  // ── 权限未获取 ──
+  if (!permission) {
+    return <View style={[styles.container, { backgroundColor: colors.background }]} />;
+  }
 
-  return (
-    <View style={[styles.container, { backgroundColor: colors.background }]}>
-      {/* 顶部导航栏 */}
-      <View style={styles.topBar}>
-        <Text style={[styles.brandName, { color: colors.foreground }]}>AICam</Text>
-        <TouchableOpacity onPress={toggleFlash} style={styles.iconButton}>
-          <IconSymbol
-            name={flashOn ? "bolt.fill" : "bolt.slash.fill"}
-            size={22}
-            color={flashOn ? colors.primary : colors.muted}
+  if (!permission.granted) {
+    return (
+      <View style={[styles.container, styles.centered, { backgroundColor: colors.background }]}>
+        <Text style={styles.permissionEmoji}>📷</Text>
+        <Text style={[styles.permissionTitle, { color: colors.foreground }]}>需要相机权限</Text>
+        <Text style={[styles.permissionSub, { color: colors.muted }]}>
+          AICam 需要访问你的相机来拍摄照片
+        </Text>
+        <TouchableOpacity
+          onPress={requestPermission}
+          style={[styles.permissionBtn, { backgroundColor: colors.primary }]}
+        >
+          <Text style={styles.permissionBtnText}>授权相机</Text>
+        </TouchableOpacity>
+      </View>
+    );
+  }
+
+  // ── 已拍照 → 展示原片 + 生成结果 ──
+  if (capturedUri) {
+    return (
+      <View style={[styles.container, { backgroundColor: colors.background }]}>
+        {/* 顶部导航 */}
+        <View style={[styles.topBar, { paddingTop: Platform.OS === "web" ? 20 : 52 }]}>
+          <TouchableOpacity
+            onPress={handleRetake}
+            style={[styles.topBtn, { backgroundColor: colors.surface, borderColor: colors.border }]}
+          >
+            <IconSymbol name="arrow.left" size={18} color={colors.foreground} />
+          </TouchableOpacity>
+          <Text style={[styles.topTitle, { color: colors.foreground }]}>AI 增强结果</Text>
+          <View style={{ width: 40 }} />
+        </View>
+
+        <ScrollView
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={styles.resultScroll}
+        >
+          {/* 原始照片 */}
+          <View style={styles.sectionHeader}>
+            <View style={[styles.sectionDot, { backgroundColor: colors.muted }]} />
+            <Text style={[styles.sectionLabel, { color: colors.muted }]}>原始照片</Text>
+          </View>
+          <Image
+            source={{ uri: capturedUri }}
+            style={[styles.originalImage, { borderColor: colors.border }]}
+            resizeMode="cover"
           />
+
+          {/* 分隔线 + AI 生成区域标题 */}
+          <View style={styles.aiSectionHeader}>
+            <View style={[styles.divider, { backgroundColor: colors.border }]} />
+            <View style={[styles.aiLabel, { backgroundColor: `${colors.primary}18`, borderColor: `${colors.primary}40` }]}>
+              <Text style={styles.aiLabelEmoji}>✨</Text>
+              <Text style={[styles.aiLabelText, { color: colors.primary }]}>AI 优化姿势 & 表情</Text>
+            </View>
+            <View style={[styles.divider, { backgroundColor: colors.border }]} />
+          </View>
+
+          {/* 生成中状态 */}
+          {isGenerating && (
+            <View style={styles.generatingContainer}>
+              <View style={[styles.generatingCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                <ActivityIndicator size="large" color={colors.primary} />
+                <Text style={[styles.generatingTitle, { color: colors.foreground }]}>
+                  AI 正在创作中...
+                </Text>
+                <Text style={[styles.generatingSubtitle, { color: colors.muted }]}>
+                  保留背景、服装和人物形象不变
+                </Text>
+                {/* 占位格子 */}
+                <View style={styles.placeholderGrid}>
+                  {[0, 1, 2, 3].map((i) => (
+                    <View
+                      key={i}
+                      style={[styles.placeholderItem, { backgroundColor: colors.border }]}
+                    >
+                      <ActivityIndicator size="small" color={colors.muted} />
+                    </View>
+                  ))}
+                </View>
+              </View>
+            </View>
+          )}
+
+          {/* 生成完成 → 2×2 网格 */}
+          {!isGenerating && generatedImages.length > 0 && (
+            <View style={styles.generatedGrid}>
+              {generatedImages.map((uri, index) => (
+                <View
+                  key={index}
+                  style={[styles.generatedItem, { borderColor: colors.border }]}
+                >
+                  <Image
+                    source={{ uri }}
+                    style={styles.generatedImage}
+                    resizeMode="cover"
+                  />
+                  {/* 序号角标 */}
+                  <View style={[styles.indexBadge, { backgroundColor: `${colors.primary}DD` }]}>
+                    <Text style={styles.indexText}>{index + 1}</Text>
+                  </View>
+                </View>
+              ))}
+            </View>
+          )}
+
+          {/* 底部操作按钮 */}
+          {!isGenerating && (
+            <View style={styles.bottomActions}>
+              <TouchableOpacity
+                onPress={handleRetake}
+                style={[styles.actionBtn, { backgroundColor: colors.surface, borderColor: colors.border }]}
+              >
+                <IconSymbol name="camera.fill" size={18} color={colors.foreground} />
+                <Text style={[styles.actionBtnText, { color: colors.foreground }]}>重新拍摄</Text>
+              </TouchableOpacity>
+              {generatedImages.length > 0 && (
+                <TouchableOpacity
+                  onPress={() => startGeneration(capturedUri)}
+                  style={[styles.actionBtn, { backgroundColor: colors.primary }]}
+                >
+                  <IconSymbol name="arrow.clockwise" size={18} color="#FFFFFF" />
+                  <Text style={[styles.actionBtnText, { color: "#FFFFFF" }]}>重新生成</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+          )}
+        </ScrollView>
+      </View>
+    );
+  }
+
+  // ── 相机取景器 ──
+  return (
+    <View style={[styles.container, { backgroundColor: "#000000" }]}>
+      {/* 相机预览（全屏） */}
+      {isCameraActive && (
+        <CameraView
+          ref={cameraRef}
+          style={StyleSheet.absoluteFill}
+          facing={facing}
+        />
+      )}
+
+      {/* 顶部导航栏 */}
+      <View style={[styles.topBar, { paddingTop: Platform.OS === "web" ? 20 : 52 }]}>
+        <Text style={styles.brandName}>AICam</Text>
+        <TouchableOpacity
+          onPress={() => setFacing((f) => (f === "back" ? "front" : "back"))}
+          style={styles.topIconBtn}
+        >
+          <IconSymbol name="arrow.triangle.2.circlepath" size={22} color="#FFFFFF" />
         </TouchableOpacity>
       </View>
 
-      {/* 相机取景框区域 */}
-      <View style={styles.viewfinderContainer}>
-        {/* 模拟相机预览 */}
-        <View style={[styles.viewfinder, { borderColor: colors.primary }]}>
-          {/* 取景框角落装饰 */}
-          <View style={[styles.cornerTL, { borderColor: colors.primary }]} />
-          <View style={[styles.cornerTR, { borderColor: colors.primary }]} />
-          <View style={[styles.cornerBL, { borderColor: colors.primary }]} />
-          <View style={[styles.cornerBR, { borderColor: colors.primary }]} />
-
-          {/* 中央引导内容 */}
-          <View style={styles.guideContent}>
-            <View style={[styles.personOutline, { borderColor: colors.muted }]}>
-              <IconSymbol name="figure.stand" size={80} color={colors.muted} />
-            </View>
-            <Text style={[styles.guideText, { color: colors.muted }]}>
-              让人物自然站在画面中央
-            </Text>
-          </View>
-
-          {/* AI 标签 */}
-          <View style={[styles.aiTag, { backgroundColor: colors.primary }]}>
-            <IconSymbol name="sparkles" size={12} color="#FFFFFF" />
-            <Text style={styles.aiTagText}>AI 增强</Text>
-          </View>
+      {/* 取景框引导线 */}
+      <View style={styles.viewfinderOverlay} pointerEvents="none">
+        <View style={styles.viewfinder}>
+          <View style={[styles.cornerTL, { borderColor: "rgba(255,255,255,0.8)" }]} />
+          <View style={[styles.cornerTR, { borderColor: "rgba(255,255,255,0.8)" }]} />
+          <View style={[styles.cornerBL, { borderColor: "rgba(255,255,255,0.8)" }]} />
+          <View style={[styles.cornerBR, { borderColor: "rgba(255,255,255,0.8)" }]} />
+          <Text style={styles.guideText}>让人物自然站在画面中央</Text>
         </View>
       </View>
 
       {/* 底部控制区 */}
-      <View style={styles.bottomControls}>
-        {/* 提示文字 */}
-        <Text style={[styles.hintText, { color: colors.muted }]}>
-          拍照后 AI 将自动生成多种风格变体
-        </Text>
+      <View style={[styles.cameraControls, { paddingBottom: Platform.OS === "web" ? 32 : 48 }]}>
+        {/* 相册按钮 */}
+        <TouchableOpacity
+          onPress={handlePickImage}
+          style={styles.sideBtn}
+        >
+          <IconSymbol name="photo.fill" size={26} color="#FFFFFF" />
+          <Text style={styles.sideBtnLabel}>相册</Text>
+        </TouchableOpacity>
 
-        {/* 控制按钮行 */}
-        <View style={styles.controlRow}>
-          {/* 相册按钮 */}
-          <TouchableOpacity
-            onPress={handlePickImage}
-            style={[styles.sideButton, { backgroundColor: colors.surface, borderColor: colors.border }]}
-          >
-            <IconSymbol name="photo.fill" size={24} color={colors.foreground} />
-          </TouchableOpacity>
+        {/* 拍摄按钮 */}
+        <TouchableOpacity
+          onPress={handleCapture}
+          style={styles.captureOuter}
+          activeOpacity={0.85}
+        >
+          <View style={[styles.captureInner, isCapturing && { opacity: 0.7 }]} />
+        </TouchableOpacity>
 
-          {/* 拍摄按钮 */}
-          <TouchableOpacity
-            onPress={handleCapture}
-            style={styles.captureButtonOuter}
-            activeOpacity={0.85}
-          >
-            <View style={[styles.captureButtonInner, { backgroundColor: colors.primary }]}>
-              <IconSymbol name="camera.fill" size={28} color="#FFFFFF" />
-            </View>
-          </TouchableOpacity>
-
-          {/* 翻转相机按钮 */}
-          <TouchableOpacity
-            style={[styles.sideButton, { backgroundColor: colors.surface, borderColor: colors.border }]}
-          >
-            <IconSymbol name="arrow.triangle.2.circlepath" size={24} color={colors.foreground} />
-          </TouchableOpacity>
-        </View>
+        {/* 翻转按钮 */}
+        <TouchableOpacity
+          onPress={() => setFacing((f) => (f === "back" ? "front" : "back"))}
+          style={styles.sideBtn}
+        >
+          <IconSymbol name="arrow.triangle.2.circlepath" size={26} color="#FFFFFF" />
+          <Text style={styles.sideBtnLabel}>翻转</Text>
+        </TouchableOpacity>
       </View>
     </View>
   );
 }
 
-const CORNER_SIZE = 22;
-const CORNER_THICKNESS = 3;
+const CORNER = 24;
+const CORNER_W = 3;
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    paddingTop: Platform.OS === "web" ? 20 : 50,
+  container: { flex: 1 },
+  centered: { justifyContent: "center", alignItems: "center", gap: 16, paddingHorizontal: 32 },
+
+  // 权限
+  permissionEmoji: { fontSize: 56, marginBottom: 8 },
+  permissionTitle: { fontSize: 22, fontWeight: "700" },
+  permissionSub: { fontSize: 15, textAlign: "center", lineHeight: 22 },
+  permissionBtn: {
+    marginTop: 8,
+    paddingHorizontal: 28,
+    paddingVertical: 14,
+    borderRadius: 12,
   },
+  permissionBtnText: { color: "#FFFFFF", fontSize: 16, fontWeight: "600" },
+
+  // 顶部导航
   topBar: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    paddingHorizontal: 20,
-    paddingVertical: 12,
+    paddingHorizontal: 16,
+    paddingBottom: 10,
+    zIndex: 10,
   },
-  brandName: {
-    fontSize: 22,
-    fontWeight: "700",
-    letterSpacing: 1,
+  brandName: { fontSize: 22, fontWeight: "700", color: "#FFFFFF", letterSpacing: 1 },
+  topTitle: { fontSize: 17, fontWeight: "600" },
+  topBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    borderWidth: 1,
+    justifyContent: "center",
+    alignItems: "center",
   },
-  iconButton: {
+  topIconBtn: {
     width: 40,
     height: 40,
     justifyContent: "center",
     alignItems: "center",
   },
-  viewfinderContainer: {
-    flex: 1,
+
+  // 相机取景框
+  viewfinderOverlay: {
+    ...StyleSheet.absoluteFillObject,
     justifyContent: "center",
     alignItems: "center",
-    paddingHorizontal: 16,
   },
   viewfinder: {
-    width: VIEWFINDER_SIZE,
-    height: VIEWFINDER_SIZE * 1.25,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderStyle: "dashed",
-    justifyContent: "center",
-    alignItems: "center",
+    width: SCREEN_WIDTH * 0.85,
+    height: SCREEN_WIDTH * 0.85 * 1.35,
     position: "relative",
-    overflow: "hidden",
-    backgroundColor: "rgba(108, 99, 255, 0.04)",
+    justifyContent: "flex-end",
+    alignItems: "center",
+    paddingBottom: 20,
   },
   cornerTL: {
-    position: "absolute",
-    top: -1,
-    left: -1,
-    width: CORNER_SIZE,
-    height: CORNER_SIZE,
-    borderTopWidth: CORNER_THICKNESS,
-    borderLeftWidth: CORNER_THICKNESS,
-    borderTopLeftRadius: 14,
+    position: "absolute", top: 0, left: 0,
+    width: CORNER, height: CORNER,
+    borderTopWidth: CORNER_W, borderLeftWidth: CORNER_W, borderTopLeftRadius: 8,
   },
   cornerTR: {
-    position: "absolute",
-    top: -1,
-    right: -1,
-    width: CORNER_SIZE,
-    height: CORNER_SIZE,
-    borderTopWidth: CORNER_THICKNESS,
-    borderRightWidth: CORNER_THICKNESS,
-    borderTopRightRadius: 14,
+    position: "absolute", top: 0, right: 0,
+    width: CORNER, height: CORNER,
+    borderTopWidth: CORNER_W, borderRightWidth: CORNER_W, borderTopRightRadius: 8,
   },
   cornerBL: {
-    position: "absolute",
-    bottom: -1,
-    left: -1,
-    width: CORNER_SIZE,
-    height: CORNER_SIZE,
-    borderBottomWidth: CORNER_THICKNESS,
-    borderLeftWidth: CORNER_THICKNESS,
-    borderBottomLeftRadius: 14,
+    position: "absolute", bottom: 0, left: 0,
+    width: CORNER, height: CORNER,
+    borderBottomWidth: CORNER_W, borderLeftWidth: CORNER_W, borderBottomLeftRadius: 8,
   },
   cornerBR: {
-    position: "absolute",
-    bottom: -1,
-    right: -1,
-    width: CORNER_SIZE,
-    height: CORNER_SIZE,
-    borderBottomWidth: CORNER_THICKNESS,
-    borderRightWidth: CORNER_THICKNESS,
-    borderBottomRightRadius: 14,
+    position: "absolute", bottom: 0, right: 0,
+    width: CORNER, height: CORNER,
+    borderBottomWidth: CORNER_W, borderRightWidth: CORNER_W, borderBottomRightRadius: 8,
   },
-  guideContent: {
+  guideText: {
+    color: "rgba(255,255,255,0.75)",
+    fontSize: 14,
+    fontWeight: "400",
+    textAlign: "center",
+    letterSpacing: 0.5,
+  },
+
+  // 相机底部控制
+  cameraControls: {
+    position: "absolute",
+    bottom: 0,
+    left: 0,
+    right: 0,
+    flexDirection: "row",
+    justifyContent: "center",
+    alignItems: "center",
+    gap: 40,
+    paddingTop: 16,
+    backgroundColor: "rgba(0,0,0,0.35)",
+  },
+  sideBtn: { alignItems: "center", gap: 4 },
+  sideBtnLabel: { color: "rgba(255,255,255,0.8)", fontSize: 11 },
+  captureOuter: {
+    width: 78,
+    height: 78,
+    borderRadius: 39,
+    borderWidth: 3,
+    borderColor: "rgba(255,255,255,0.8)",
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  captureInner: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: "#FFFFFF",
+  },
+
+  // 结果页
+  resultScroll: {
+    paddingHorizontal: 16,
+    paddingBottom: 40,
+    gap: 16,
+  },
+  sectionHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    marginTop: 4,
+  },
+  sectionDot: { width: 6, height: 6, borderRadius: 3 },
+  sectionLabel: { fontSize: 13, fontWeight: "500" },
+  originalImage: {
+    width: "100%",
+    height: SCREEN_WIDTH * 0.9 * 1.25,
+    borderRadius: 14,
+    borderWidth: 1,
+  },
+  aiSectionHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    marginVertical: 4,
+  },
+  divider: { flex: 1, height: 1 },
+  aiLabel: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderRadius: 20,
+    borderWidth: 1,
+  },
+  aiLabelEmoji: { fontSize: 14 },
+  aiLabelText: { fontSize: 13, fontWeight: "600" },
+
+  // 生成中
+  generatingContainer: { alignItems: "center" },
+  generatingCard: {
+    width: "100%",
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 24,
     alignItems: "center",
     gap: 12,
   },
-  personOutline: {
-    width: 120,
-    height: 180,
-    borderRadius: 60,
-    borderWidth: 1,
-    borderStyle: "dashed",
+  generatingTitle: { fontSize: 17, fontWeight: "600" },
+  generatingSubtitle: { fontSize: 13, textAlign: "center" },
+  placeholderGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+    marginTop: 8,
+    width: "100%",
+  },
+  placeholderItem: {
+    width: (SCREEN_WIDTH - 32 - 8) / 2 - 16,
+    height: (SCREEN_WIDTH - 32 - 8) / 2 * 1.25,
+    borderRadius: 10,
     justifyContent: "center",
     alignItems: "center",
   },
-  guideText: {
-    fontSize: 14,
-    fontWeight: "400",
-    letterSpacing: 0.3,
+
+  // 生成结果网格
+  generatedGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
   },
-  aiTag: {
+  generatedItem: {
+    width: (SCREEN_WIDTH - 32 - 8) / 2,
+    height: (SCREEN_WIDTH - 32 - 8) / 2 * 1.25,
+    borderRadius: 12,
+    borderWidth: 1,
+    overflow: "hidden",
+    position: "relative",
+  },
+  generatedImage: { width: "100%", height: "100%" },
+  indexBadge: {
     position: "absolute",
-    top: 14,
-    right: 14,
+    top: 8,
+    left: 8,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  indexText: { color: "#FFFFFF", fontSize: 12, fontWeight: "700" },
+
+  // 底部操作
+  bottomActions: {
     flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 20,
+    gap: 12,
+    marginTop: 4,
   },
-  aiTagText: {
-    color: "#FFFFFF",
-    fontSize: 11,
-    fontWeight: "600",
-  },
-  bottomControls: {
-    paddingBottom: Platform.OS === "web" ? 24 : 32,
-    paddingHorizontal: 20,
-    alignItems: "center",
-    gap: 20,
-  },
-  hintText: {
-    fontSize: 13,
-    textAlign: "center",
-    letterSpacing: 0.2,
-  },
-  controlRow: {
+  actionBtn: {
+    flex: 1,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: 32,
-  },
-  sideButton: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
+    gap: 8,
+    paddingVertical: 14,
+    borderRadius: 12,
     borderWidth: 1,
-    justifyContent: "center",
-    alignItems: "center",
   },
-  captureButtonOuter: {
-    width: 80,
-    height: 80,
-    borderRadius: 40,
-    borderWidth: 3,
-    borderColor: "rgba(108, 99, 255, 0.5)",
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  captureButtonInner: {
-    width: 68,
-    height: 68,
-    borderRadius: 34,
-    justifyContent: "center",
-    alignItems: "center",
-  },
+  actionBtnText: { fontSize: 15, fontWeight: "600" },
 });

@@ -35,6 +35,7 @@ const MAPPING = {
   "person.fill": "person",
   "paintbrush.fill": "brush",
   "figure.stand": "accessibility",
+  "arrow.clockwise": "refresh",
 } as IconMapping;
 
 /**

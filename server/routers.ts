@@ -4,71 +4,30 @@ import { getSessionCookieOptions } from "./_core/cookies";
 import { systemRouter } from "./_core/systemRouter";
 import { publicProcedure, router } from "./_core/trpc";
 import { generateImage } from "./_core/imageGeneration";
-import { storagePut } from "./storage";
+import { storageGetSignedUrl } from "./storage";
 
-// 将 base64 URL 转为 Buffer
-async function fetchImageAsBuffer(url: string): Promise<{ buffer: Buffer; mimeType: string }> {
-  if (url.startsWith("data:")) {
-    const [header, data] = url.split(",");
-    const mimeType = header.split(":")[1].split(";")[0];
-    return { buffer: Buffer.from(data, "base64"), mimeType };
-  }
-  const response = await fetch(url);
-  const arrayBuffer = await response.arrayBuffer();
-  const mimeType = response.headers.get("content-type") ?? "image/jpeg";
-  return { buffer: Buffer.from(arrayBuffer), mimeType };
-}
+// 4 种姿势+表情优化 prompt，每张都强调保留背景/服装/人物本身不变
+const VARIANT_PROMPTS = [
+  `Photo of the same person in the exact same location, wearing the exact same clothes, with the exact same background. 
+   Improve ONLY the pose: the person now stands tall with confident posture, shoulders back, weight balanced, arms relaxed at sides. 
+   Their expression is a natural, warm smile with relaxed eyes. 
+   Keep everything else — background, clothing, hair, face features, lighting — completely identical to the original.`,
 
-// 上传图片到 S3 并返回 URL
-async function uploadToStorage(buffer: Buffer, mimeType: string, prefix: string): Promise<string> {
-  const ext = mimeType.includes("png") ? "png" : "jpg";
-  const key = `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
-  const { url } = await storagePut(key, buffer, mimeType as "image/jpeg" | "image/png");
-  return url;
-}
+  `Photo of the same person in the exact same location, wearing the exact same clothes, with the exact same background. 
+   Improve ONLY the pose: the person now has a relaxed, casual stance — one hand lightly in pocket, slight weight shift to one side, natural and candid. 
+   Their expression is a genuine, subtle smile, eyes slightly bright and engaged. 
+   Keep everything else — background, clothing, hair, face features, lighting — completely identical to the original.`,
 
-const POSE_PROMPTS = [
-  "The person in the photo is now standing in a confident, natural pose with good posture. Arms relaxed at sides, slight smile, looking directly at camera. Keep the background, clothing, and person's appearance EXACTLY the same. Only change the body pose to be more confident and photogenic.",
-  "The person in the photo is now in a casual, relaxed pose — one hand in pocket, weight shifted to one side, natural and candid feel. Keep the background, clothing, and person's appearance EXACTLY the same. Only change the body pose.",
-  "The person in the photo is now in a dynamic, energetic pose — slight turn of body, arms in natural motion, vibrant energy. Keep the background, clothing, and person's appearance EXACTLY the same. Only change the body pose.",
+  `Photo of the same person in the exact same location, wearing the exact same clothes, with the exact same background. 
+   Improve ONLY the pose: the person now has a dynamic, energetic pose — slight body turn at 3/4 angle to camera, chin slightly down, posture upright and confident. 
+   Their expression is calm and composed, with a soft, approachable look. 
+   Keep everything else — background, clothing, hair, face features, lighting — completely identical to the original.`,
+
+  `Photo of the same person in the exact same location, wearing the exact same clothes, with the exact same background. 
+   Improve ONLY the pose: the person now has a natural, photogenic pose — arms slightly away from body, posture elongated, head tilted very slightly. 
+   Their expression is a bright, joyful smile with eyes that convey happiness. 
+   Keep everything else — background, clothing, hair, face features, lighting — completely identical to the original.`,
 ];
-
-const STYLE_PROMPTS = [
-  "Transform this photo into a cinematic film photography style — warm golden tones, slight grain, soft bokeh background, professional portrait lighting. Keep the person's appearance, clothing, and background composition EXACTLY the same.",
-  "Transform this photo into a clean, bright editorial magazine style — high contrast, crisp details, cool tones, professional studio feel. Keep the person's appearance, clothing, and background composition EXACTLY the same.",
-  "Transform this photo into a moody, artistic style — dramatic shadows, rich colors, artistic depth of field. Keep the person's appearance, clothing, and background composition EXACTLY the same.",
-];
-
-const EXPRESSION_PROMPTS = [
-  "The person in the photo now has a warm, genuine, natural smile — eyes slightly crinkled, relaxed and happy expression. Keep the background, clothing, body pose, and person's appearance EXACTLY the same. Only subtly change the facial expression.",
-  "The person in the photo now has a confident, subtle smirk — slight upward curve of lips, calm and assured expression. Keep the background, clothing, body pose, and person's appearance EXACTLY the same. Only subtly change the facial expression.",
-  "The person in the photo now has a serene, thoughtful expression — calm, peaceful, slightly contemplative look. Keep the background, clothing, body pose, and person's appearance EXACTLY the same. Only subtly change the facial expression.",
-];
-
-async function generateVariantImages(
-  originalImageUrl: string,
-  prompts: string[],
-  prefix: string
-): Promise<string[]> {
-  const results: string[] = [];
-
-  for (const prompt of prompts) {
-    try {
-      const { url } = await generateImage({
-        prompt,
-        originalImages: [{ url: originalImageUrl, mimeType: "image/jpeg" }],
-        model: "MODEL_GPT_IMAGE_2",
-        quality: "medium",
-      });
-      if (url) results.push(url);
-    } catch (err) {
-      console.error(`[AI] Failed to generate ${prefix} variant:`, err);
-      // 失败时跳过，不阻断其他生成
-    }
-  }
-
-  return results;
-}
 
 export const appRouter = router({
   system: systemRouter,
@@ -85,38 +44,58 @@ export const appRouter = router({
     generateVariants: publicProcedure
       .input(
         z.object({
+          // base64 data URL 或 https URL
           imageUri: z.string().min(1),
         })
       )
       .mutation(async ({ input }) => {
         const { imageUri } = input;
 
-        // 1. 上传原始图片到 S3（如果是本地 URI 或 base64）
-        let originalImageUrl = imageUri;
+        // 构建 originalImages 参数
+        let originalImages: Array<{ url?: string; b64Json?: string; mimeType?: string }>;
 
-        if (imageUri.startsWith("data:") || imageUri.startsWith("file://") || !imageUri.startsWith("http")) {
-          try {
-            const { buffer, mimeType } = await fetchImageAsBuffer(imageUri);
-            originalImageUrl = await uploadToStorage(buffer, mimeType, "original");
-          } catch (err) {
-            console.error("[AI] Failed to upload original image:", err);
-            throw new Error("Failed to process original image");
+        if (imageUri.startsWith("data:")) {
+          // base64 data URL: "data:image/jpeg;base64,xxxx"
+          const [header, b64Json] = imageUri.split(",");
+          const mimeType = header.replace("data:", "").replace(";base64", "");
+          originalImages = [{ b64Json, mimeType }];
+        } else {
+          // 普通 URL
+          originalImages = [{ url: imageUri, mimeType: "image/jpeg" }];
+        }
+
+        // 并行生成 4 张变体
+        const results = await Promise.allSettled(
+          VARIANT_PROMPTS.map((prompt) =>
+            generateImage({
+              prompt,
+              originalImages,
+              model: "MODEL_GPT_IMAGE_2",
+              quality: "medium",
+            })
+          )
+        );
+
+        const generatedImages: string[] = [];
+        for (const result of results) {
+          if (result.status === "fulfilled" && result.value.url) {
+            // result.value.url is like /manus-storage/{key}
+            // Extract key and get a signed URL for client access
+            const relativeUrl = result.value.url;
+            const key = relativeUrl.replace(/^\/manus-storage\//, "");
+            try {
+              const signedUrl = await storageGetSignedUrl(key);
+              generatedImages.push(signedUrl);
+            } catch {
+              // fallback: use relative URL, frontend will prepend API base
+              generatedImages.push(relativeUrl);
+            }
+          } else if (result.status === "rejected") {
+            console.error("[AI] variant generation failed:", result.reason);
           }
         }
 
-        // 2. 并行生成三类变体
-        const [poseImages, styleImages, expressionImages] = await Promise.all([
-          generateVariantImages(originalImageUrl, POSE_PROMPTS, "pose"),
-          generateVariantImages(originalImageUrl, STYLE_PROMPTS, "style"),
-          generateVariantImages(originalImageUrl, EXPRESSION_PROMPTS, "expression"),
-        ]);
-
-        return {
-          poseImages,
-          styleImages,
-          expressionImages,
-          originalImageUrl,
-        };
+        return { generatedImages };
       }),
   }),
 });
