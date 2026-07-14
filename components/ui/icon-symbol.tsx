@@ -18,6 +18,23 @@ const MAPPING = {
   "paperplane.fill": "send",
   "chevron.left.forwardslash.chevron.right": "code",
   "chevron.right": "chevron-right",
+  "camera.fill": "camera-alt",
+  "photo.on.rectangle": "photo-library",
+  "photo.fill": "photo",
+  "sparkles": "auto-awesome",
+  "wand.and.stars": "auto-fix-high",
+  "arrow.left": "arrow-back",
+  "xmark": "close",
+  "square.and.arrow.down": "save-alt",
+  "square.and.arrow.up": "ios-share",
+  "bolt.fill": "flash-on",
+  "bolt.slash.fill": "flash-off",
+  "arrow.triangle.2.circlepath": "flip-camera-ios",
+  "checkmark.circle.fill": "check-circle",
+  "face.smiling": "sentiment-satisfied",
+  "person.fill": "person",
+  "paintbrush.fill": "brush",
+  "figure.stand": "accessibility",
 } as IconMapping;
 
 /**
