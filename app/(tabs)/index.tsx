@@ -60,30 +60,17 @@ export default function CameraScreen() {
     },
   });
 
-  // 将图片 URI 转成 base64 data URL（服务端需要）
-  // 注意：iOS 相册返回的 URI 可能是 ph:// 格式，无法直接读取
-  // expo-image-picker 返回的 uri 已经是可读取的本地文件路径（非 ph://）
+  // 将图片 URI 转成 base64 data URL
+  // 注意：相册选图已经通过 base64:true 直接返回 base64，这个函数主要用于处理拍照返回的 URI
   const toBase64DataUrl = async (uri: string): Promise<string> => {
     if (uri.startsWith("data:")) return uri;
     if (Platform.OS === "web") {
       return uri;
     }
-    // expo-image-picker 返回的 uri 已是可访问的本地路径
-    // 但如果是 ph:// （直接使用 MediaLibrary 的情况），需要特殊处理
-    let readableUri = uri;
-    if (uri.startsWith("ph://")) {
-      // ph:// 无法直接读取，需要先复制到临时目录
-      const dest = `${FileSystem.cacheDirectory}picked_${Date.now()}.jpg`;
-      await FileSystem.copyAsync({ from: uri, to: dest });
-      readableUri = dest;
-    }
-    const base64 = await FileSystem.readAsStringAsync(readableUri, {
+    const base64 = await FileSystem.readAsStringAsync(uri, {
       encoding: FileSystem.EncodingType.Base64,
     });
-    // 检测文件类型（简单通过扩展名判断）
-    const isHeic = readableUri.toLowerCase().includes(".heic") || readableUri.toLowerCase().includes(".heif");
-    const mimeType = isHeic ? "image/heic" : "image/jpeg";
-    return `data:${mimeType};base64,${base64}`;
+    return `data:image/jpeg;base64,${base64}`;
   };
 
   // 触发 AI 生成
@@ -130,14 +117,22 @@ export default function CameraScreen() {
     const result = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ["images"],
       allowsEditing: false,
-      quality: 0.9,
-      // exif: true 确保返回可读取的本地 URI，而非 ph://
-      exif: false,
+      quality: 0.85,
+      // base64: true 让 iOS 系统层自动将 HEIC/Live Photo 转换为 JPEG
+      // 这样就不需要手动处理 ph:// URI 和 HEIC 格式问题
+      base64: true,
     });
     if (!result.canceled && result.assets[0]) {
-      const uri = result.assets[0].uri;
-      setCapturedUri(uri);
-      await startGeneration(uri);
+      const asset = result.assets[0];
+      // 直接使用 base64 数据，避免文件读取
+      const imageUri = asset.base64
+        ? `data:image/jpeg;base64,${asset.base64}`
+        : asset.uri;
+      setCapturedUri(asset.uri); // 显示用原始 URI
+      // 直接传入 base64 data URL，跳过 toBase64DataUrl
+      setIsGenerating(true);
+      setGeneratedImages([]);
+      generateMutation.mutate({ imageUri });
     }
   };
 
