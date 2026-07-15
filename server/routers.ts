@@ -46,6 +46,7 @@ async function convertToPngBase64(imageUri: string): Promise<{ b64Json: string; 
   }
 
   // GPT Image 2 要求：标准 PNG，正方形，最大 2048x2048
+  // sharp 支持 JPEG/PNG/HEIC/HEIF/WebP 等多种格式输入
   // 先获取原始尺寸
   const meta = await sharp(inputBuffer).rotate().metadata();
   const size = Math.min(Math.min(meta.width ?? 1024, meta.height ?? 1024), 2048);
