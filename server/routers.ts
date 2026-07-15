@@ -26,9 +26,30 @@ const VARIANT_PROMPTS = [
    Change the expression to a bright joyful smile with happy eyes.`,
 ];
 
+// 内存中的任务状态存储（Demo 用，生产环境应用数据库）
+type TaskStatus = "pending" | "processing" | "done" | "error";
+interface GenerationTask {
+  id: string;
+  status: TaskStatus;
+  images: string[];
+  error?: string;
+  createdAt: number;
+}
+const tasks = new Map<string, GenerationTask>();
+
+// 清理超过 30 分钟的旧任务
+function cleanOldTasks() {
+  const now = Date.now();
+  for (const [id, task] of tasks.entries()) {
+    if (now - task.createdAt > 30 * 60 * 1000) {
+      tasks.delete(id);
+    }
+  }
+}
+
 /**
  * 将任意格式的图片（JPEG/HEIC/WebP 等）转换为标准 PNG base64
- * GPT Image 2 的图像编辑 API 要求输入图片必须是标准 PNG
+ * GPT Image 2 的图像编辑 API 要求输入图片必须是标准 PNG，正方形，最大 4MB
  */
 async function convertToPngBase64(imageUri: string): Promise<{ b64Json: string; mimeType: string }> {
   let inputBuffer: Buffer;
@@ -45,15 +66,13 @@ async function convertToPngBase64(imageUri: string): Promise<{ b64Json: string; 
     inputBuffer = Buffer.from(arrayBuffer);
   }
 
-  // GPT Image 2 要求：标准 PNG，正方形，最大 4MB
-  // sharp 支持 JPEG/PNG/HEIC/HEIF/WebP 等多种格式输入
-  // 限制尺寸到 1024x1024，确保 PNG 大小在 4MB 以内
-  const TARGET_SIZE = 1024; // GPT Image 2 支持 256/512/1024
+  // GPT Image 2 要求：标准 PNG，正方形，1024x1024，最大 4MB
+  const TARGET_SIZE = 1024;
 
   const pngBuffer = await sharp(inputBuffer)
     .rotate() // 根据 EXIF 自动旋转
-    .resize({ width: TARGET_SIZE, height: TARGET_SIZE, fit: "cover", position: "centre" }) // 裁剪为正方形
-    .png({ compressionLevel: 9 }) // 最大压缩
+    .resize({ width: TARGET_SIZE, height: TARGET_SIZE, fit: "cover", position: "centre" })
+    .png({ compressionLevel: 9 })
     .toBuffer();
 
   console.log(`[AI] PNG size after compression: ${Math.round(pngBuffer.length / 1024)}KB`);
@@ -62,6 +81,56 @@ async function convertToPngBase64(imageUri: string): Promise<{ b64Json: string; 
     b64Json: pngBuffer.toString("base64"),
     mimeType: "image/png",
   };
+}
+
+/**
+ * 后台异步生成 4 张变体（不阻塞 HTTP 请求）
+ */
+async function runGenerationTask(taskId: string, imageUri: string) {
+  const task = tasks.get(taskId);
+  if (!task) return;
+
+  try {
+    task.status = "processing";
+
+    console.log("[AI] Converting image to PNG...");
+    const { b64Json, mimeType } = await convertToPngBase64(imageUri);
+    console.log(`[AI] PNG conversion done, size: ${Math.round(b64Json.length * 0.75 / 1024)}KB`);
+
+    const originalImages = [{ b64Json, mimeType }];
+
+    // 逐张生成（避免并发超时），每完成一张就更新任务状态
+    for (let i = 0; i < VARIANT_PROMPTS.length; i++) {
+      try {
+        const result = await generateImage({
+          prompt: VARIANT_PROMPTS[i],
+          originalImages,
+          model: "MODEL_GPT_IMAGE_2",
+          quality: "medium",
+        });
+
+        if (result.url) {
+          const key = result.url.replace(/^\/manus-storage\//, "");
+          try {
+            const signedUrl = await storageGetSignedUrl(key);
+            task.images.push(signedUrl);
+          } catch {
+            task.images.push(result.url);
+          }
+          console.log(`[AI] Generated ${task.images.length}/4 variants`);
+        }
+      } catch (err) {
+        console.error(`[AI] variant ${i + 1} failed:`, err);
+      }
+    }
+
+    task.status = "done";
+    console.log(`[AI] Task ${taskId} done, ${task.images.length} images generated`);
+  } catch (err) {
+    console.error(`[AI] Task ${taskId} failed:`, err);
+    task.status = "error";
+    task.error = String(err);
+  }
 }
 
 export const appRouter = router({
@@ -76,52 +145,66 @@ export const appRouter = router({
   }),
 
   ai: router({
-    generateVariants: publicProcedure
+    // 提交生成任务，立即返回 taskId（不等待生成完成）
+    startGeneration: publicProcedure
       .input(
         z.object({
-          // base64 data URL 或 https URL
           imageUri: z.string().min(1),
         })
       )
       .mutation(async ({ input }) => {
-        const { imageUri } = input;
+        cleanOldTasks();
+        const taskId = `task_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+        tasks.set(taskId, {
+          id: taskId,
+          status: "pending",
+          images: [],
+          createdAt: Date.now(),
+        });
 
-        // 将图片转换为标准 PNG（GPT Image 2 要求）
-        console.log("[AI] Converting image to PNG...");
-        const { b64Json, mimeType } = await convertToPngBase64(imageUri);
-        console.log(`[AI] PNG conversion done, size: ${Math.round(b64Json.length * 0.75 / 1024)}KB`);
+        // 后台异步执行，不 await
+        runGenerationTask(taskId, input.imageUri).catch(console.error);
 
+        return { taskId };
+      }),
+
+    // 轮询任务状态
+    getTaskStatus: publicProcedure
+      .input(z.object({ taskId: z.string() }))
+      .query(({ input }) => {
+        const task = tasks.get(input.taskId);
+        if (!task) {
+          return { status: "error" as TaskStatus, images: [], error: "Task not found" };
+        }
+        return {
+          status: task.status,
+          images: task.images,
+          error: task.error,
+        };
+      }),
+
+    // 保留旧接口兼容（已废弃，前端改用 startGeneration + getTaskStatus）
+    generateVariants: publicProcedure
+      .input(z.object({ imageUri: z.string().min(1) }))
+      .mutation(async ({ input }) => {
+        const { b64Json, mimeType } = await convertToPngBase64(input.imageUri);
         const originalImages = [{ b64Json, mimeType }];
-
-        // 并行生成 4 张变体
         const results = await Promise.allSettled(
           VARIANT_PROMPTS.map((prompt) =>
-            generateImage({
-              prompt,
-              originalImages,
-              model: "MODEL_GPT_IMAGE_2",
-              quality: "medium",
-            })
+            generateImage({ prompt, originalImages, model: "MODEL_GPT_IMAGE_2", quality: "medium" })
           )
         );
-
         const generatedImages: string[] = [];
         for (const result of results) {
           if (result.status === "fulfilled" && result.value.url) {
-            const relativeUrl = result.value.url;
-            const key = relativeUrl.replace(/^\/manus-storage\//, "");
+            const key = result.value.url.replace(/^\/manus-storage\//, "");
             try {
-              const signedUrl = await storageGetSignedUrl(key);
-              generatedImages.push(signedUrl);
+              generatedImages.push(await storageGetSignedUrl(key));
             } catch {
-              generatedImages.push(relativeUrl);
+              generatedImages.push(result.value.url);
             }
-          } else if (result.status === "rejected") {
-            console.error("[AI] variant generation failed:", result.reason);
           }
         }
-
-        console.log(`[AI] Generated ${generatedImages.length}/4 variants`);
         return { generatedImages };
       }),
   }),

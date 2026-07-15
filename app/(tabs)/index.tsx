@@ -12,6 +12,7 @@ import {
   Alert,
 } from "react-native";
 import { useFocusEffect } from "expo-router";
+import { useEffect } from "react";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import * as ImagePicker from "expo-image-picker";
 import * as Haptics from "expo-haptics";
@@ -44,21 +45,58 @@ export default function CameraScreen() {
     }, [])
   );
 
-  // tRPC mutation
-  const generateMutation = trpc.ai.generateVariants.useMutation({
-    onSuccess: (data: { generatedImages: string[] }) => {
-      setGeneratedImages(data.generatedImages);
+  // 轮询定时器
+  const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const [taskId, setTaskId] = useState<string | null>(null);
+  const [generatingCount, setGeneratingCount] = useState(0);
+
+  // 启动生成任务
+  const startMutation = trpc.ai.startGeneration.useMutation({
+    onSuccess: (data: { taskId: string }) => {
+      setTaskId(data.taskId);
+    },
+    onError: (err: unknown) => {
+      console.error("Start generation error:", err);
       setIsGenerating(false);
+      Alert.alert("提交失败", "请检查网络连接后重试");
+    },
+  });
+
+  // 轮询任务状态
+  const pollQuery = trpc.ai.getTaskStatus.useQuery(
+    { taskId: taskId ?? "" },
+    {
+      enabled: !!taskId && isGenerating,
+      refetchInterval: 3000, // 每 3 秒轮询一次
+      refetchIntervalInBackground: true,
+    }
+  );
+
+  // 监听轮询结果
+  useEffect(() => {
+    if (!pollQuery.data || !isGenerating) return;
+    const { status, images } = pollQuery.data;
+
+    // 实时更新已生成的图片
+    if (images.length > generatingCount) {
+      setGeneratingCount(images.length);
+      setGeneratedImages([...images]);
+    }
+
+    if (status === "done") {
+      setIsGenerating(false);
+      setTaskId(null);
       if (Platform.OS !== "web") {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       }
-    },
-    onError: (err: unknown) => {
-      console.error("AI generation error:", err);
+    } else if (status === "error") {
       setIsGenerating(false);
-      Alert.alert("生成失败", "AI 生成遇到问题，请重试");
-    },
-  });
+      setTaskId(null);
+      if (images.length === 0) {
+        Alert.alert("生成失败", "AI 生成遇到问题，请重试");
+      }
+    }
+  }, [pollQuery.data, isGenerating]);
 
   // 将图片 URI 转成 base64 data URL
   // 注意：相册选图已经通过 base64:true 直接返回 base64，这个函数主要用于处理拍照返回的 URI
@@ -77,9 +115,11 @@ export default function CameraScreen() {
   const startGeneration = async (uri: string) => {
     setIsGenerating(true);
     setGeneratedImages([]);
+    setGeneratingCount(0);
+    setTaskId(null);
     try {
       const imageUri = await toBase64DataUrl(uri);
-      generateMutation.mutate({ imageUri });
+      startMutation.mutate({ imageUri });
     } catch (e) {
       console.error("Failed to read image:", e);
       setIsGenerating(false);
@@ -132,7 +172,9 @@ export default function CameraScreen() {
       // 直接传入 base64 data URL，跳过 toBase64DataUrl
       setIsGenerating(true);
       setGeneratedImages([]);
-      generateMutation.mutate({ imageUri });
+      setGeneratingCount(0);
+      setTaskId(null);
+      startMutation.mutate({ imageUri });
     }
   };
 
@@ -207,38 +249,13 @@ export default function CameraScreen() {
             <View style={[styles.divider, { backgroundColor: colors.border }]} />
           </View>
 
-          {/* 生成中状态 */}
-          {isGenerating && (
-            <View style={styles.generatingContainer}>
-              <View style={[styles.generatingCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-                <ActivityIndicator size="large" color={colors.primary} />
-                <Text style={[styles.generatingTitle, { color: colors.foreground }]}>
-                  AI 正在创作中...
-                </Text>
-                <Text style={[styles.generatingSubtitle, { color: colors.muted }]}>
-                  保留背景、服装和人物形象不变
-                </Text>
-                {/* 占位格子 */}
-                <View style={styles.placeholderGrid}>
-                  {[0, 1, 2, 3].map((i) => (
-                    <View
-                      key={i}
-                      style={[styles.placeholderItem, { backgroundColor: colors.border }]}
-                    >
-                      <ActivityIndicator size="small" color={colors.muted} />
-                    </View>
-                  ))}
-                </View>
-              </View>
-            </View>
-          )}
-
-          {/* 生成完成 → 2×2 网格 */}
-          {!isGenerating && generatedImages.length > 0 && (
+          {/* 生成中状态 + 已生成的图片实时展示 */}
+          {(isGenerating || generatedImages.length > 0) && (
             <View style={styles.generatedGrid}>
+              {/* 已生成的图片 */}
               {generatedImages.map((uri, index) => (
                 <View
-                  key={index}
+                  key={`done-${index}`}
                   style={[styles.generatedItem, { borderColor: colors.border }]}
                 >
                   <Image
@@ -246,13 +263,30 @@ export default function CameraScreen() {
                     style={styles.generatedImage}
                     resizeMode="cover"
                   />
-                  {/* 序号角标 */}
                   <View style={[styles.indexBadge, { backgroundColor: `${colors.primary}DD` }]}>
                     <Text style={styles.indexText}>{index + 1}</Text>
                   </View>
                 </View>
               ))}
+              {/* 生成中的占位格子 */}
+              {isGenerating && [0, 1, 2, 3].slice(generatedImages.length).map((_, i) => (
+                <View
+                  key={`loading-${i}`}
+                  style={[styles.placeholderItem, { backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1, borderRadius: 12 }]}
+                >
+                  <ActivityIndicator size="small" color={colors.primary} />
+                  <Text style={[styles.generatingSubtitle, { color: colors.muted, marginTop: 6, fontSize: 11 }]}>
+                    {generatedImages.length + i + 1}/4
+                  </Text>
+                </View>
+              ))}
             </View>
+          )}
+          {/* 生成中提示文字 */}
+          {isGenerating && (
+            <Text style={[styles.generatingSubtitle, { color: colors.muted, textAlign: "center", marginTop: 4 }]}>
+              已生成 {generatingCount}/4 张 · 保留背景、服装和人物形象不变
+            </Text>
           )}
 
           {/* 底部操作按钮 */}
