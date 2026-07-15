@@ -45,17 +45,18 @@ async function convertToPngBase64(imageUri: string): Promise<{ b64Json: string; 
     inputBuffer = Buffer.from(arrayBuffer);
   }
 
-  // GPT Image 2 要求：标准 PNG，正方形，最大 2048x2048
+  // GPT Image 2 要求：标准 PNG，正方形，最大 4MB
   // sharp 支持 JPEG/PNG/HEIC/HEIF/WebP 等多种格式输入
-  // 先获取原始尺寸
-  const meta = await sharp(inputBuffer).rotate().metadata();
-  const size = Math.min(Math.min(meta.width ?? 1024, meta.height ?? 1024), 2048);
+  // 限制尺寸到 1024x1024，确保 PNG 大小在 4MB 以内
+  const TARGET_SIZE = 1024; // GPT Image 2 支持 256/512/1024
 
   const pngBuffer = await sharp(inputBuffer)
     .rotate() // 根据 EXIF 自动旋转
-    .resize({ width: size, height: size, fit: "cover", position: "centre" }) // 裁剪为正方形
-    .png({ compressionLevel: 6 })
+    .resize({ width: TARGET_SIZE, height: TARGET_SIZE, fit: "cover", position: "centre" }) // 裁剪为正方形
+    .png({ compressionLevel: 9 }) // 最大压缩
     .toBuffer();
+
+  console.log(`[AI] PNG size after compression: ${Math.round(pngBuffer.length / 1024)}KB`);
 
   return {
     b64Json: pngBuffer.toString("base64"),
