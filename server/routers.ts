@@ -1,4 +1,5 @@
 import { z } from "zod";
+import sharp from "sharp";
 import { COOKIE_NAME } from "../shared/const.js";
 import { getSessionCookieOptions } from "./_core/cookies";
 import { systemRouter } from "./_core/systemRouter";
@@ -8,26 +9,58 @@ import { storageGetSignedUrl } from "./storage";
 
 // 4 种姿势+表情优化 prompt，每张都强调保留背景/服装/人物本身不变
 const VARIANT_PROMPTS = [
-  `Photo of the same person in the exact same location, wearing the exact same clothes, with the exact same background. 
-   Improve ONLY the pose: the person now stands tall with confident posture, shoulders back, weight balanced, arms relaxed at sides. 
-   Their expression is a natural, warm smile with relaxed eyes. 
-   Keep everything else — background, clothing, hair, face features, lighting — completely identical to the original.`,
+  `Edit this photo: keep the background, clothing, hair, and face features exactly the same. 
+   Only improve the person's pose to be confident and photogenic: stand tall, shoulders back, weight balanced, arms relaxed at sides. 
+   Change the expression to a natural, warm smile with relaxed eyes.`,
 
-  `Photo of the same person in the exact same location, wearing the exact same clothes, with the exact same background. 
-   Improve ONLY the pose: the person now has a relaxed, casual stance — one hand lightly in pocket, slight weight shift to one side, natural and candid. 
-   Their expression is a genuine, subtle smile, eyes slightly bright and engaged. 
-   Keep everything else — background, clothing, hair, face features, lighting — completely identical to the original.`,
+  `Edit this photo: keep the background, clothing, hair, and face features exactly the same. 
+   Only improve the person's pose to be relaxed and casual: one hand lightly in pocket, slight weight shift to one side, natural candid stance. 
+   Change the expression to a genuine subtle smile, eyes bright and engaged.`,
 
-  `Photo of the same person in the exact same location, wearing the exact same clothes, with the exact same background. 
-   Improve ONLY the pose: the person now has a dynamic, energetic pose — slight body turn at 3/4 angle to camera, chin slightly down, posture upright and confident. 
-   Their expression is calm and composed, with a soft, approachable look. 
-   Keep everything else — background, clothing, hair, face features, lighting — completely identical to the original.`,
+  `Edit this photo: keep the background, clothing, hair, and face features exactly the same. 
+   Only improve the person's pose to be dynamic: slight 3/4 body turn toward camera, chin slightly down, upright and confident posture. 
+   Change the expression to calm and composed with a soft approachable look.`,
 
-  `Photo of the same person in the exact same location, wearing the exact same clothes, with the exact same background. 
-   Improve ONLY the pose: the person now has a natural, photogenic pose — arms slightly away from body, posture elongated, head tilted very slightly. 
-   Their expression is a bright, joyful smile with eyes that convey happiness. 
-   Keep everything else — background, clothing, hair, face features, lighting — completely identical to the original.`,
+  `Edit this photo: keep the background, clothing, hair, and face features exactly the same. 
+   Only improve the person's pose to be photogenic: arms slightly away from body, posture elongated, head tilted very slightly. 
+   Change the expression to a bright joyful smile with happy eyes.`,
 ];
+
+/**
+ * 将任意格式的图片（JPEG/HEIC/WebP 等）转换为标准 PNG base64
+ * GPT Image 2 的图像编辑 API 要求输入图片必须是标准 PNG
+ */
+async function convertToPngBase64(imageUri: string): Promise<{ b64Json: string; mimeType: string }> {
+  let inputBuffer: Buffer;
+
+  if (imageUri.startsWith("data:")) {
+    // base64 data URL
+    const commaIdx = imageUri.indexOf(",");
+    const b64 = imageUri.slice(commaIdx + 1);
+    inputBuffer = Buffer.from(b64, "base64");
+  } else {
+    // 远程 URL，下载
+    const resp = await fetch(imageUri);
+    const arrayBuffer = await resp.arrayBuffer();
+    inputBuffer = Buffer.from(arrayBuffer);
+  }
+
+  // GPT Image 2 要求：标准 PNG，正方形，最大 2048x2048
+  // 先获取原始尺寸
+  const meta = await sharp(inputBuffer).rotate().metadata();
+  const size = Math.min(Math.min(meta.width ?? 1024, meta.height ?? 1024), 2048);
+
+  const pngBuffer = await sharp(inputBuffer)
+    .rotate() // 根据 EXIF 自动旋转
+    .resize({ width: size, height: size, fit: "cover", position: "centre" }) // 裁剪为正方形
+    .png({ compressionLevel: 6 })
+    .toBuffer();
+
+  return {
+    b64Json: pngBuffer.toString("base64"),
+    mimeType: "image/png",
+  };
+}
 
 export const appRouter = router({
   system: systemRouter,
@@ -51,18 +84,12 @@ export const appRouter = router({
       .mutation(async ({ input }) => {
         const { imageUri } = input;
 
-        // 构建 originalImages 参数
-        let originalImages: Array<{ url?: string; b64Json?: string; mimeType?: string }>;
+        // 将图片转换为标准 PNG（GPT Image 2 要求）
+        console.log("[AI] Converting image to PNG...");
+        const { b64Json, mimeType } = await convertToPngBase64(imageUri);
+        console.log(`[AI] PNG conversion done, size: ${Math.round(b64Json.length * 0.75 / 1024)}KB`);
 
-        if (imageUri.startsWith("data:")) {
-          // base64 data URL: "data:image/jpeg;base64,xxxx"
-          const [header, b64Json] = imageUri.split(",");
-          const mimeType = header.replace("data:", "").replace(";base64", "");
-          originalImages = [{ b64Json, mimeType }];
-        } else {
-          // 普通 URL
-          originalImages = [{ url: imageUri, mimeType: "image/jpeg" }];
-        }
+        const originalImages = [{ b64Json, mimeType }];
 
         // 并行生成 4 张变体
         const results = await Promise.allSettled(
@@ -79,15 +106,12 @@ export const appRouter = router({
         const generatedImages: string[] = [];
         for (const result of results) {
           if (result.status === "fulfilled" && result.value.url) {
-            // result.value.url is like /manus-storage/{key}
-            // Extract key and get a signed URL for client access
             const relativeUrl = result.value.url;
             const key = relativeUrl.replace(/^\/manus-storage\//, "");
             try {
               const signedUrl = await storageGetSignedUrl(key);
               generatedImages.push(signedUrl);
             } catch {
-              // fallback: use relative URL, frontend will prepend API base
               generatedImages.push(relativeUrl);
             }
           } else if (result.status === "rejected") {
@@ -95,6 +119,7 @@ export const appRouter = router({
           }
         }
 
+        console.log(`[AI] Generated ${generatedImages.length}/4 variants`);
         return { generatedImages };
       }),
   }),
