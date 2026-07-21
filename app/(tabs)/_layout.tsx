@@ -1,35 +1,42 @@
 import { Tabs } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-
 import { HapticTab } from "@/components/haptic-tab";
 import { IconSymbol } from "@/components/ui/icon-symbol";
 import { Platform } from "react-native";
-import { useColors } from "@/hooks/use-colors";
+
+// Y2K 色彩（与 index.tsx 保持一致）
+const Y2K = {
+  cream: "#F5F0E8",
+  warmBeige: "#EDE5D8",
+  candyPink: "#FF6B9D",
+  warmGray: "#8B7355",
+  metalSilver: "#C8B89A",
+};
 
 export default function TabLayout() {
-  const colors = useColors();
   const insets = useSafeAreaInsets();
   const bottomPadding = Platform.OS === "web" ? 12 : Math.max(insets.bottom, 8);
-  const tabBarHeight = 56 + bottomPadding;
+  const tabBarHeight = 60 + bottomPadding;
 
   return (
     <Tabs
       screenOptions={{
-        tabBarActiveTintColor: colors.primary,
-        tabBarInactiveTintColor: colors.muted,
+        tabBarActiveTintColor: Y2K.candyPink,
+        tabBarInactiveTintColor: Y2K.warmGray,
         headerShown: false,
         tabBarButton: HapticTab,
         tabBarStyle: {
-          paddingTop: 8,
+          paddingTop: 10,
           paddingBottom: bottomPadding,
           height: tabBarHeight,
-          backgroundColor: colors.surface,
-          borderTopColor: colors.border,
-          borderTopWidth: 0.5,
+          backgroundColor: Y2K.cream,
+          borderTopColor: Y2K.metalSilver,
+          borderTopWidth: 1,
         },
         tabBarLabelStyle: {
           fontSize: 11,
-          fontWeight: "500",
+          fontWeight: "600",
+          letterSpacing: 0.3,
         },
       }}
     >
@@ -37,14 +44,14 @@ export default function TabLayout() {
         name="index"
         options={{
           title: "相机",
-          tabBarIcon: ({ color }) => <IconSymbol size={26} name="camera.fill" color={color} />,
+          tabBarIcon: ({ color }) => <IconSymbol size={24} name="camera.fill" color={color} />,
         }}
       />
       <Tabs.Screen
         name="gallery"
         options={{
           title: "相册",
-          tabBarIcon: ({ color }) => <IconSymbol size={26} name="photo.on.rectangle" color={color} />,
+          tabBarIcon: ({ color }) => <IconSymbol size={24} name="photo.on.rectangle" color={color} />,
         }}
       />
     </Tabs>
