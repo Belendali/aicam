@@ -93,6 +93,14 @@ const config: ExpoConfig = {
       }
     ],
     [
+      "expo-media-library",
+      {
+        "photosPermission": "Allow AICam to save photos to your library.",
+        "savePhotosPermission": "Allow AICam to save photos to your library.",
+        "isAccessMediaLocationEnabled": true
+      }
+    ],
+    [
       "expo-audio",
       {
         microphonePermission: "Allow $(PRODUCT_NAME) to access your microphone.",

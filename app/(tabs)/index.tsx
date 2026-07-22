@@ -9,6 +9,9 @@ import {
   ScrollView,
   ActivityIndicator,
   Alert,
+  Modal,
+  FlatList,
+  Animated,
 } from "react-native";
 import { useState, useRef, useCallback, useEffect } from "react";
 import { useFocusEffect } from "expo-router";
@@ -16,10 +19,12 @@ import { CameraView, useCameraPermissions } from "expo-camera";
 import * as ImagePicker from "expo-image-picker";
 import * as Haptics from "expo-haptics";
 import * as FileSystem from "expo-file-system/legacy";
+import * as MediaLibrary from "expo-media-library";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { IconSymbol } from "@/components/ui/icon-symbol";
 import { trpc } from "@/lib/trpc";
 
-// ── Y2K 色彩常量（不依赖 useColors，避免取景器覆盖层颜色问题）──
+// ── Y2K 色彩常量 ──
 const Y2K = {
   cream: "#F5F0E8",
   warmBeige: "#EDE5D8",
@@ -30,9 +35,10 @@ const Y2K = {
   warmGray: "#8B7355",
   metalSilver: "#C8B89A",
   white: "#FFFFFF",
+  black: "#000000",
 };
 
-const { width: SCREEN_WIDTH } = Dimensions.get("window");
+const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get("window");
 
 // 格式化时间戳（仿老相机风格 MM/DD HH:MM）
 function getTimestamp() {
@@ -44,29 +50,189 @@ function getTimestamp() {
   return `${mm}/${dd}  ${hh}:${min}`;
 }
 
+// ── 全屏图片查看器 ──
+function ImageViewer({
+  images,
+  initialIndex,
+  onClose,
+  onSaveToSystem,
+}: {
+  images: string[];
+  initialIndex: number;
+  onClose: () => void;
+  onSaveToSystem: (uri: string, index: number) => void;
+}) {
+  const [currentIndex, setCurrentIndex] = useState(initialIndex);
+  const flatListRef = useRef<FlatList>(null);
+  const fadeAnim = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    Animated.timing(fadeAnim, { toValue: 1, duration: 200, useNativeDriver: true }).start();
+    // 滚动到初始位置
+    setTimeout(() => {
+      flatListRef.current?.scrollToIndex({ index: initialIndex, animated: false });
+    }, 50);
+  }, []);
+
+  const handleClose = () => {
+    Animated.timing(fadeAnim, { toValue: 0, duration: 150, useNativeDriver: true }).start(onClose);
+  };
+
+  return (
+    <Animated.View style={[styles.viewerOverlay, { opacity: fadeAnim }]}>
+      {/* 顶部栏 */}
+      <View style={styles.viewerTopBar}>
+        <Text style={styles.viewerCounter}>{currentIndex + 1} / {images.length}</Text>
+        <TouchableOpacity onPress={handleClose} style={styles.viewerCloseBtn} hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}>
+          <Text style={styles.viewerCloseBtnText}>✕</Text>
+        </TouchableOpacity>
+      </View>
+
+      {/* 图片列表（水平滑动） */}
+      <FlatList
+        ref={flatListRef}
+        data={images}
+        horizontal
+        pagingEnabled
+        showsHorizontalScrollIndicator={false}
+        keyExtractor={(_, i) => `viewer-${i}`}
+        initialScrollIndex={initialIndex}
+        getItemLayout={(_, index) => ({
+          length: SCREEN_WIDTH,
+          offset: SCREEN_WIDTH * index,
+          index,
+        })}
+        onMomentumScrollEnd={(e) => {
+          const newIndex = Math.round(e.nativeEvent.contentOffset.x / SCREEN_WIDTH);
+          setCurrentIndex(newIndex);
+        }}
+        renderItem={({ item }) => (
+          <View style={styles.viewerImageWrap}>
+            <Image
+              source={{ uri: item }}
+              style={styles.viewerImage}
+              resizeMode="contain"
+            />
+          </View>
+        )}
+      />
+
+      {/* 底部操作栏 */}
+      <View style={styles.viewerBottomBar}>
+        <TouchableOpacity
+          style={styles.viewerSaveBtn}
+          onPress={() => onSaveToSystem(images[currentIndex], currentIndex)}
+          activeOpacity={0.8}
+        >
+          <Text style={styles.viewerSaveBtnIcon}>↓</Text>
+          <Text style={styles.viewerSaveBtnText}>保存到相册</Text>
+        </TouchableOpacity>
+      </View>
+    </Animated.View>
+  );
+}
+
+// ── 单张图片卡片（带淡入动画） ──
+function GeneratedImageCard({
+  uri,
+  index,
+  onPress,
+  savedToApp,
+}: {
+  uri: string;
+  index: number;
+  onPress: () => void;
+  savedToApp: boolean;
+}) {
+  const fadeAnim = useRef(new Animated.Value(0)).current;
+  const scaleAnim = useRef(new Animated.Value(0.92)).current;
+
+  useEffect(() => {
+    Animated.parallel([
+      Animated.timing(fadeAnim, { toValue: 1, duration: 400, useNativeDriver: true }),
+      Animated.spring(scaleAnim, { toValue: 1, friction: 6, tension: 80, useNativeDriver: true }),
+    ]).start();
+  }, []);
+
+  return (
+    <Animated.View style={{ opacity: fadeAnim, transform: [{ scale: scaleAnim }] }}>
+      <TouchableOpacity onPress={onPress} activeOpacity={0.9} style={styles.gridItem}>
+        <Image source={{ uri }} style={styles.gridImage} resizeMode="cover" />
+        <View style={styles.indexBadge}>
+          <Text style={styles.indexText}>{index + 1}</Text>
+        </View>
+        {savedToApp && (
+          <View style={styles.savedBadge}>
+            <Text style={styles.savedBadgeText}>✓</Text>
+          </View>
+        )}
+      </TouchableOpacity>
+    </Animated.View>
+  );
+}
+
+// ── 主组件 ──
 export default function CameraScreen() {
   const [permission, requestPermission] = useCameraPermissions();
+  const [mediaPermission, requestMediaPermission] = MediaLibrary.usePermissions();
   const [facing, setFacing] = useState<"back" | "front">("back");
   const [isCapturing, setIsCapturing] = useState(false);
   const [isCameraActive, setIsCameraActive] = useState(true);
   const [timestamp] = useState(getTimestamp());
 
-  // 拍摄/选图后的状态
+  // 流程状态：camera | confirm | generating | results
+  type FlowState = "camera" | "confirm" | "generating" | "results";
+  const [flowState, setFlowState] = useState<FlowState>("camera");
+
   const [capturedUri, setCapturedUri] = useState<string | null>(null);
   const [generatedImages, setGeneratedImages] = useState<string[]>([]);
-  const [isGenerating, setIsGenerating] = useState(false);
   const [generatingCount, setGeneratingCount] = useState(0);
   const [taskId, setTaskId] = useState<string | null>(null);
+  const [savedToAppSet, setSavedToAppSet] = useState<Set<number>>(new Set());
+
+  // 全屏查看器状态
+  const [viewerVisible, setViewerVisible] = useState(false);
+  const [viewerInitialIndex, setViewerInitialIndex] = useState(0);
+
+  // Loading 动画
+  const spinAnim = useRef(new Animated.Value(0)).current;
+  const pulseAnim = useRef(new Animated.Value(1)).current;
 
   const cameraRef = useRef<CameraView>(null);
 
-  // 页面聚焦时激活相机，离开时关闭
+  // 页面聚焦时激活相机
   useFocusEffect(
     useCallback(() => {
-      setIsCameraActive(true);
+      if (flowState === "camera") setIsCameraActive(true);
       return () => setIsCameraActive(false);
-    }, [])
+    }, [flowState])
   );
+
+  // Loading 旋转动画
+  useEffect(() => {
+    if (flowState !== "generating") return;
+    const spinLoop = Animated.loop(
+      Animated.timing(spinAnim, { toValue: 1, duration: 1200, useNativeDriver: true })
+    );
+    const pulseLoop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulseAnim, { toValue: 1.08, duration: 700, useNativeDriver: true }),
+        Animated.timing(pulseAnim, { toValue: 1, duration: 700, useNativeDriver: true }),
+      ])
+    );
+    spinAnim.setValue(0);
+    spinLoop.start();
+    pulseLoop.start();
+    return () => {
+      spinLoop.stop();
+      pulseLoop.stop();
+    };
+  }, [flowState]);
+
+  const spinInterpolate = spinAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: ["0deg", "360deg"],
+  });
 
   // 启动生成任务
   const startMutation = trpc.ai.startGeneration.useMutation({
@@ -75,7 +241,7 @@ export default function CameraScreen() {
     },
     onError: (err: unknown) => {
       console.error("Start generation error:", err);
-      setIsGenerating(false);
+      setFlowState("confirm");
       Alert.alert("提交失败", "请检查网络连接后重试");
     },
   });
@@ -84,7 +250,7 @@ export default function CameraScreen() {
   const pollQuery = trpc.ai.getTaskStatus.useQuery(
     { taskId: taskId ?? "" },
     {
-      enabled: !!taskId && isGenerating,
+      enabled: !!taskId && flowState === "generating",
       refetchInterval: 3000,
       refetchIntervalInBackground: true,
     }
@@ -92,26 +258,28 @@ export default function CameraScreen() {
 
   // 监听轮询结果
   useEffect(() => {
-    if (!pollQuery.data || !isGenerating) return;
+    if (!pollQuery.data || flowState !== "generating") return;
     const { status, images } = pollQuery.data;
     if (images.length > generatingCount) {
       setGeneratingCount(images.length);
       setGeneratedImages([...images]);
     }
     if (status === "done") {
-      setIsGenerating(false);
+      setFlowState("results");
       setTaskId(null);
       if (Platform.OS !== "web") {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       }
     } else if (status === "error") {
-      setIsGenerating(false);
       setTaskId(null);
       if (images.length === 0) {
+        setFlowState("confirm");
         Alert.alert("AI 生成失败", "请换一张照片重试");
+      } else {
+        setFlowState("results");
       }
     }
-  }, [pollQuery.data, isGenerating, generatingCount]);
+  }, [pollQuery.data, flowState, generatingCount]);
 
   // 将图片 URI 转成 base64 data URL
   const toBase64DataUrl = async (uri: string): Promise<string> => {
@@ -125,16 +293,17 @@ export default function CameraScreen() {
 
   // 触发 AI 生成
   const startGeneration = async (uri: string) => {
-    setIsGenerating(true);
+    setFlowState("generating");
     setGeneratedImages([]);
     setGeneratingCount(0);
     setTaskId(null);
+    setSavedToAppSet(new Set());
     try {
       const imageUri = await toBase64DataUrl(uri);
       startMutation.mutate({ imageUri });
     } catch (e) {
       console.error("Failed to read image:", e);
-      setIsGenerating(false);
+      setFlowState("confirm");
       Alert.alert("读取图片失败", "请重试");
     }
   };
@@ -154,7 +323,8 @@ export default function CameraScreen() {
       });
       if (photo?.uri) {
         setCapturedUri(photo.uri);
-        await startGeneration(photo.uri);
+        setIsCameraActive(false);
+        setFlowState("confirm");
       }
     } catch (e) {
       console.error("Take picture error:", e);
@@ -170,7 +340,7 @@ export default function CameraScreen() {
       mediaTypes: ["images"],
       allowsEditing: false,
       quality: 0.85,
-      base64: true, // iOS 系统层自动将 HEIC/Live Photo 转为 JPEG
+      base64: true,
     });
     if (!result.canceled && result.assets[0]) {
       const asset = result.assets[0];
@@ -178,11 +348,10 @@ export default function CameraScreen() {
         ? `data:image/jpeg;base64,${asset.base64}`
         : asset.uri;
       setCapturedUri(asset.uri);
-      setIsGenerating(true);
-      setGeneratedImages([]);
-      setGeneratingCount(0);
-      setTaskId(null);
-      startMutation.mutate({ imageUri });
+      setIsCameraActive(false);
+      setFlowState("confirm");
+      // 存储 base64 供后续生成使用
+      (asset as typeof asset & { _b64?: string })._b64 = imageUri;
     }
   };
 
@@ -190,8 +359,111 @@ export default function CameraScreen() {
   const handleRetake = () => {
     setCapturedUri(null);
     setGeneratedImages([]);
-    setIsGenerating(false);
+    setFlowState("camera");
     setTaskId(null);
+    setSavedToAppSet(new Set());
+    setIsCameraActive(true);
+  };
+
+  // 确认照片，开始生成
+  const handleConfirm = async () => {
+    if (!capturedUri) return;
+    if (Platform.OS !== "web") {
+      await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    }
+    await startGeneration(capturedUri);
+  };
+
+  // 打开全屏查看器
+  const handleOpenViewer = (index: number) => {
+    setViewerInitialIndex(index);
+    setViewerVisible(true);
+    if (Platform.OS !== "web") {
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    }
+  };
+
+  // 保存单张到 iOS 系统相册
+  const handleSaveToSystem = async (uri: string, index: number) => {
+    try {
+      if (!mediaPermission?.granted) {
+        const { granted } = await requestMediaPermission();
+        if (!granted) {
+          Alert.alert("需要相册权限", "请在设置中允许 AICam 访问你的相册");
+          return;
+        }
+      }
+      // 如果是 http URL，先下载到本地
+      let localUri = uri;
+      if (uri.startsWith("http")) {
+        const downloadResult = await FileSystem.downloadAsync(
+          uri,
+          FileSystem.cacheDirectory + `aicam_${Date.now()}_${index}.jpg`
+        );
+        localUri = downloadResult.uri;
+      }
+      await MediaLibrary.saveToLibraryAsync(localUri);
+      if (Platform.OS !== "web") {
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      }
+      Alert.alert("已保存", `第 ${index + 1} 张已保存到相册 ✓`);
+    } catch (e) {
+      console.error("Save to system error:", e);
+      Alert.alert("保存失败", "请重试");
+    }
+  };
+
+  // 保存全部 4 张到 iOS 系统相册
+  const handleSaveAll = async () => {
+    if (generatedImages.length === 0) return;
+    try {
+      if (!mediaPermission?.granted) {
+        const { granted } = await requestMediaPermission();
+        if (!granted) {
+          Alert.alert("需要相册权限", "请在设置中允许 AICam 访问你的相册");
+          return;
+        }
+      }
+      let saved = 0;
+      for (let i = 0; i < generatedImages.length; i++) {
+        const uri = generatedImages[i];
+        let localUri = uri;
+        if (uri.startsWith("http")) {
+          const downloadResult = await FileSystem.downloadAsync(
+            uri,
+            FileSystem.cacheDirectory + `aicam_all_${Date.now()}_${i}.jpg`
+          );
+          localUri = downloadResult.uri;
+        }
+        await MediaLibrary.saveToLibraryAsync(localUri);
+        saved++;
+      }
+      if (Platform.OS !== "web") {
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      }
+      Alert.alert("全部保存成功", `${saved} 张照片已保存到你的相册 ✓`);
+    } catch (e) {
+      console.error("Save all error:", e);
+      Alert.alert("保存失败", "请重试");
+    }
+  };
+
+  // 保存到 App 相册（AsyncStorage）
+  const handleSaveToApp = async (uri: string, index: number) => {
+    try {
+      const existing = await AsyncStorage.getItem("aicam_gallery");
+      const gallery: string[] = existing ? JSON.parse(existing) : [];
+      if (!gallery.includes(uri)) {
+        gallery.unshift(uri);
+        await AsyncStorage.setItem("aicam_gallery", JSON.stringify(gallery));
+      }
+      setSavedToAppSet((prev) => new Set(prev).add(index));
+      if (Platform.OS !== "web") {
+        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+      }
+    } catch (e) {
+      console.error("Save to app error:", e);
+    }
   };
 
   // ── 权限未获取 ──
@@ -202,7 +474,6 @@ export default function CameraScreen() {
   if (!permission.granted) {
     return (
       <View style={[styles.container, styles.centered, { backgroundColor: Y2K.cream }]}>
-        {/* Y2K 相机图标 */}
         <View style={styles.permissionIconWrap}>
           <Text style={styles.permissionEmoji}>📷</Text>
         </View>
@@ -210,18 +481,111 @@ export default function CameraScreen() {
         <Text style={[styles.permissionSub, { color: Y2K.warmGray }]}>
           AICam 需要访问你的相机来拍摄照片
         </Text>
-        <TouchableOpacity
-          onPress={requestPermission}
-          style={styles.permissionBtn}
-        >
+        <TouchableOpacity onPress={requestPermission} style={styles.permissionBtn}>
           <Text style={styles.permissionBtnText}>授权相机</Text>
         </TouchableOpacity>
       </View>
     );
   }
 
-  // ── 已拍照 → 展示原片 + 生成结果 ──
-  if (capturedUri) {
+  // ── 照片确认页 ──
+  if (flowState === "confirm" && capturedUri) {
+    return (
+      <View style={[styles.container, { backgroundColor: Y2K.black }]}>
+        {/* 全屏预览图 */}
+        <Image
+          source={{ uri: capturedUri }}
+          style={StyleSheet.absoluteFill}
+          resizeMode="cover"
+        />
+        {/* 半透明遮罩（底部渐变） */}
+        <View style={styles.confirmGradient} />
+
+        {/* 顶部提示 */}
+        <View style={styles.confirmTopHint}>
+          <Text style={styles.confirmTopHintText}>确认这张照片吗？</Text>
+        </View>
+
+        {/* 底部操作区 */}
+        <View style={[styles.confirmActions, { paddingBottom: Platform.OS === "web" ? 40 : 64 }]}>
+          {/* 重新拍摄 */}
+          <TouchableOpacity onPress={handleRetake} style={styles.retakeOutlineBtn} activeOpacity={0.8}>
+            <Text style={styles.retakeOutlineBtnText}>重新拍摄</Text>
+          </TouchableOpacity>
+
+          {/* 确认并优化 */}
+          <TouchableOpacity onPress={handleConfirm} style={styles.confirmBtn} activeOpacity={0.85}>
+            <Text style={styles.confirmBtnIcon}>✦</Text>
+            <Text style={styles.confirmBtnText}>优化姿势和表情</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+    );
+  }
+
+  // ── 生成 Loading 页 ──
+  if (flowState === "generating") {
+    return (
+      <View style={[styles.container, styles.centered, { backgroundColor: Y2K.cream }]}>
+        {/* 原始照片缩略图 */}
+        {capturedUri && (
+          <View style={styles.loadingThumbWrap}>
+            <Image source={{ uri: capturedUri }} style={styles.loadingThumb} resizeMode="cover" />
+            <View style={styles.loadingThumbOverlay} />
+          </View>
+        )}
+
+        {/* 旋转动画圆环 */}
+        <Animated.View style={[styles.spinnerWrap, { transform: [{ rotate: spinInterpolate }] }]}>
+          <View style={styles.spinnerRing} />
+        </Animated.View>
+
+        {/* 脉冲文字 */}
+        <Animated.View style={{ transform: [{ scale: pulseAnim }] }}>
+          <Text style={[styles.loadingTitle, { color: Y2K.deepBrown }]}>AI 正在优化中</Text>
+        </Animated.View>
+
+        <Text style={[styles.loadingSubtitle, { color: Y2K.warmGray }]}>
+          正在生成第 {generatingCount + 1} / 4 张...
+        </Text>
+
+        {/* 进度点 */}
+        <View style={styles.progressDots}>
+          {[0, 1, 2, 3].map((i) => (
+            <View
+              key={i}
+              style={[
+                styles.progressDot,
+                {
+                  backgroundColor:
+                    i < generatingCount
+                      ? Y2K.candyPink
+                      : i === generatingCount
+                      ? Y2K.lavender
+                      : Y2K.metalSilver,
+                  transform: [{ scale: i === generatingCount ? 1.3 : 1 }],
+                },
+              ]}
+            />
+          ))}
+        </View>
+
+        {/* 已生成的图片预览（逐张出现） */}
+        {generatedImages.length > 0 && (
+          <View style={styles.loadingPreviewRow}>
+            {generatedImages.map((uri, i) => (
+              <Animated.View key={i} style={styles.loadingPreviewItem}>
+                <Image source={{ uri }} style={styles.loadingPreviewImg} resizeMode="cover" />
+              </Animated.View>
+            ))}
+          </View>
+        )}
+      </View>
+    );
+  }
+
+  // ── 结果页 ──
+  if (flowState === "results" && capturedUri) {
     return (
       <View style={[styles.container, { backgroundColor: Y2K.cream }]}>
         {/* 顶部导航 */}
@@ -229,7 +593,7 @@ export default function CameraScreen() {
           <TouchableOpacity onPress={handleRetake} style={styles.backBtn}>
             <IconSymbol name="arrow.left" size={16} color={Y2K.deepBrown} />
           </TouchableOpacity>
-          <Text style={[styles.resultTitle, { color: Y2K.deepBrown }]}>AI 增强结果</Text>
+          <Text style={[styles.resultTitle, { color: Y2K.deepBrown }]}>AI 优化结果</Text>
           <View style={{ width: 36 }} />
         </View>
 
@@ -240,12 +604,7 @@ export default function CameraScreen() {
             <Text style={[styles.sectionLabel, { color: Y2K.warmGray }]}>原始照片</Text>
           </View>
           <View style={styles.originalImageWrap}>
-            <Image
-              source={{ uri: capturedUri }}
-              style={styles.originalImage}
-              resizeMode="cover"
-            />
-            {/* Y2K 时间戳水印 */}
+            <Image source={{ uri: capturedUri }} style={styles.originalImage} resizeMode="cover" />
             <View style={styles.timestampBadge}>
               <Text style={styles.timestampText}>{timestamp}</Text>
             </View>
@@ -261,44 +620,59 @@ export default function CameraScreen() {
             <View style={[styles.divider, { backgroundColor: Y2K.metalSilver }]} />
           </View>
 
-          {/* 生成进度提示 */}
-          {isGenerating && (
-            <Text style={[styles.generatingHint, { color: Y2K.warmGray }]}>
-              正在生成第 {generatingCount + 1}/4 张...
-            </Text>
-          )}
+          {/* 提示文字 */}
+          <Text style={[styles.tapHint, { color: Y2K.warmGray }]}>点击图片可放大查看</Text>
 
           {/* 生成图网格 */}
-          {(isGenerating || generatedImages.length > 0) && (
-            <View style={styles.generatedGrid}>
-              {/* 已生成的图片 */}
-              {generatedImages.map((uri: string, index: number) => (
-                <View key={`done-${index}`} style={styles.gridItem}>
-                  <Image source={{ uri }} style={styles.gridImage} resizeMode="cover" />
-                  <View style={styles.indexBadge}>
-                    <Text style={styles.indexText}>{index + 1}</Text>
-                  </View>
+          <View style={styles.generatedGrid}>
+            {generatedImages.map((uri: string, index: number) => (
+              <GeneratedImageCard
+                key={`done-${index}`}
+                uri={uri}
+                index={index}
+                onPress={() => handleOpenViewer(index)}
+                savedToApp={savedToAppSet.has(index)}
+              />
+            ))}
+            {/* 占位格子（如果还在生成中） */}
+            {generatedImages.length < 4 &&
+              [0, 1, 2, 3].slice(generatedImages.length).map((_, i) => (
+                <View key={`loading-${i}`} style={[styles.gridItem, styles.placeholderItem]}>
+                  <ActivityIndicator size="small" color={Y2K.candyPink} />
+                  <Text style={styles.placeholderText}>{generatedImages.length + i + 1}/4</Text>
                 </View>
               ))}
-              {/* 占位格子 */}
-              {isGenerating &&
-                [0, 1, 2, 3].slice(generatedImages.length).map((_, i) => (
-                  <View key={`loading-${i}`} style={[styles.gridItem, styles.placeholderItem]}>
-                    <ActivityIndicator size="small" color={Y2K.candyPink} />
-                    <Text style={styles.placeholderText}>{generatedImages.length + i + 1}/4</Text>
-                  </View>
-                ))}
-            </View>
-          )}
+          </View>
 
           {/* 底部操作 */}
           <View style={styles.resultActions}>
-            <TouchableOpacity style={styles.retakeBtn} onPress={handleRetake}>
+            {/* 全部保存到 iOS 系统相册 */}
+            {generatedImages.length > 0 && (
+              <TouchableOpacity style={styles.saveAllBtn} onPress={handleSaveAll} activeOpacity={0.85}>
+                <Text style={styles.saveAllBtnIcon}>↓</Text>
+                <Text style={styles.saveAllBtnText}>全部保存到相册</Text>
+              </TouchableOpacity>
+            )}
+
+            {/* 再拍一张 */}
+            <TouchableOpacity style={styles.retakeBtn} onPress={handleRetake} activeOpacity={0.8}>
               <IconSymbol name="camera.fill" size={16} color={Y2K.deepBrown} />
               <Text style={styles.retakeBtnText}>再拍一张</Text>
             </TouchableOpacity>
           </View>
         </ScrollView>
+
+        {/* 全屏查看器 */}
+        {viewerVisible && (
+          <Modal visible transparent animationType="none" statusBarTranslucent>
+            <ImageViewer
+              images={generatedImages}
+              initialIndex={viewerInitialIndex}
+              onClose={() => setViewerVisible(false)}
+              onSaveToSystem={handleSaveToSystem}
+            />
+          </Modal>
+        )}
       </View>
     );
   }
@@ -320,17 +694,17 @@ export default function CameraScreen() {
         />
       </View>
 
-      {/* 站位引导文字（叠在取景器中央偏下） */}
+      {/* 站位引导文字 */}
       <View style={styles.guideTextWrap} pointerEvents="none">
         <Text style={styles.guideText}>让人物自然站在画面中央</Text>
       </View>
 
-      {/* Y2K 时间戳水印（取景器右下角） */}
+      {/* Y2K 时间戳水印 */}
       <View style={styles.viewfinderTimestamp} pointerEvents="none">
         <Text style={styles.viewfinderTimestampText}>{timestamp}</Text>
       </View>
 
-      {/* 底部控制区（带相机机身背景） */}
+      {/* 底部控制区 */}
       <View style={[styles.cameraControls, { paddingBottom: Platform.OS === "web" ? 32 : 52 }]}>
         {/* 相机机身背景 */}
         <View style={styles.cameraBodyBg} pointerEvents="none">
@@ -349,7 +723,7 @@ export default function CameraScreen() {
           <Text style={styles.sideBtnLabel}>相册</Text>
         </TouchableOpacity>
 
-        {/* Y2K 快门按钮（AI 生成素材） */}
+        {/* Y2K 快门按钮 */}
         <TouchableOpacity
           onPress={handleCapture}
           activeOpacity={0.8}
@@ -386,250 +760,181 @@ const styles = StyleSheet.create({
 
   // ── 权限页 ──
   permissionIconWrap: {
-    width: 80,
-    height: 80,
-    borderRadius: 20,
-    backgroundColor: Y2K.warmBeige,
-    borderWidth: 1.5,
-    borderColor: Y2K.metalSilver,
-    justifyContent: "center",
-    alignItems: "center",
-    marginBottom: 4,
+    width: 80, height: 80, borderRadius: 20,
+    backgroundColor: Y2K.warmBeige, borderWidth: 1.5, borderColor: Y2K.metalSilver,
+    justifyContent: "center", alignItems: "center", marginBottom: 4,
   },
   permissionEmoji: { fontSize: 40 },
   permissionTitle: { fontSize: 22, fontWeight: "700", letterSpacing: 0.3 },
   permissionSub: { fontSize: 15, textAlign: "center", lineHeight: 22 },
   permissionBtn: {
-    marginTop: 8,
-    paddingHorizontal: 32,
-    paddingVertical: 14,
-    borderRadius: 50,
-    backgroundColor: Y2K.candyPink,
+    marginTop: 8, paddingHorizontal: 32, paddingVertical: 14,
+    borderRadius: 50, backgroundColor: Y2K.candyPink,
   },
   permissionBtnText: { color: Y2K.white, fontSize: 16, fontWeight: "700" },
 
+  // ── 照片确认页 ──
+  confirmGradient: {
+    position: "absolute", bottom: 0, left: 0, right: 0, height: 280,
+    backgroundColor: "rgba(0,0,0,0.55)",
+  },
+  confirmTopHint: {
+    position: "absolute", top: 0, left: 0, right: 0,
+    paddingTop: Platform.OS === "web" ? 24 : 60,
+    alignItems: "center",
+  },
+  confirmTopHintText: {
+    color: "rgba(255,255,255,0.9)", fontSize: 16, fontWeight: "600",
+    letterSpacing: 0.5,
+    textShadowColor: "rgba(0,0,0,0.5)", textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 4,
+  },
+  confirmActions: {
+    position: "absolute", bottom: 0, left: 0, right: 0,
+    paddingHorizontal: 24, paddingTop: 24, gap: 14,
+    alignItems: "center",
+  },
+  retakeOutlineBtn: {
+    width: "100%", paddingVertical: 15, borderRadius: 50,
+    borderWidth: 1.5, borderColor: "rgba(255,255,255,0.6)",
+    alignItems: "center",
+  },
+  retakeOutlineBtnText: { color: Y2K.white, fontSize: 16, fontWeight: "600" },
+  confirmBtn: {
+    width: "100%", paddingVertical: 16, borderRadius: 50,
+    backgroundColor: Y2K.candyPink,
+    flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8,
+    shadowColor: Y2K.candyPink, shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.4, shadowRadius: 12,
+    elevation: 8,
+  },
+  confirmBtnIcon: { color: Y2K.white, fontSize: 14 },
+  confirmBtnText: { color: Y2K.white, fontSize: 17, fontWeight: "700", letterSpacing: 0.3 },
+
+  // ── Loading 页 ──
+  loadingThumbWrap: {
+    width: 100, height: 100, borderRadius: 16, overflow: "hidden",
+    borderWidth: 2, borderColor: Y2K.metalSilver, marginBottom: 8,
+  },
+  loadingThumb: { width: "100%", height: "100%" },
+  loadingThumbOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: "rgba(245,240,232,0.3)",
+  },
+  spinnerWrap: {
+    width: 64, height: 64, justifyContent: "center", alignItems: "center", marginBottom: 4,
+  },
+  spinnerRing: {
+    width: 56, height: 56, borderRadius: 28,
+    borderWidth: 3, borderColor: Y2K.candyPink,
+    borderTopColor: "transparent",
+  },
+  loadingTitle: { fontSize: 20, fontWeight: "700", letterSpacing: 0.5, marginBottom: 4 },
+  loadingSubtitle: { fontSize: 14, letterSpacing: 0.3, marginBottom: 20 },
+  progressDots: { flexDirection: "row", gap: 10, marginBottom: 24 },
+  progressDot: { width: 10, height: 10, borderRadius: 5 },
+  loadingPreviewRow: {
+    flexDirection: "row", gap: 10, paddingHorizontal: 16, flexWrap: "wrap", justifyContent: "center",
+  },
+  loadingPreviewItem: {
+    width: 72, height: 72, borderRadius: 10, overflow: "hidden",
+    borderWidth: 1.5, borderColor: Y2K.metalSilver,
+  },
+  loadingPreviewImg: { width: "100%", height: "100%" },
+
   // ── 相机 HUD 顶部 ──
   hudTop: {
-    position: "absolute",
-    top: 0,
-    left: 0,
-    right: 0,
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    paddingHorizontal: 18,
-    paddingBottom: 10,
-    zIndex: 10,
+    position: "absolute", top: 0, left: 0, right: 0,
+    flexDirection: "row", justifyContent: "space-between", alignItems: "center",
+    paddingHorizontal: 18, paddingBottom: 10, zIndex: 10,
   },
   batteryWrap: { flexDirection: "row", alignItems: "center", gap: 1 },
   batteryBody: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 2,
-    borderWidth: 1.5,
-    borderColor: "rgba(255,255,255,0.7)",
-    borderRadius: 3,
-    padding: 2,
-    height: 14,
+    flexDirection: "row", alignItems: "center", gap: 2,
+    borderWidth: 1.5, borderColor: "rgba(255,255,255,0.7)", borderRadius: 3, padding: 2, height: 14,
   },
   batteryCell: { width: 5, height: 8, borderRadius: 1 },
   batteryTip: {
-    width: 2,
-    height: 5,
-    backgroundColor: "rgba(255,255,255,0.7)",
-    borderTopRightRadius: 1,
-    borderBottomRightRadius: 1,
+    width: 2, height: 5, backgroundColor: "rgba(255,255,255,0.7)",
+    borderTopRightRadius: 1, borderBottomRightRadius: 1,
   },
   hudBrand: {
-    fontSize: 18,
-    fontWeight: "800",
-    color: Y2K.white,
-    letterSpacing: 2,
+    fontSize: 18, fontWeight: "800", color: Y2K.white, letterSpacing: 2,
     fontVariant: ["tabular-nums"],
   },
-  hudIconBtn: {
-    width: 36,
-    height: 36,
-    justifyContent: "center",
-    alignItems: "center",
-  },
+  hudIconBtn: { width: 36, height: 36, justifyContent: "center", alignItems: "center" },
 
   // ── 取景框 ──
-  viewfinderOverlay: {
-    ...StyleSheet.absoluteFillObject,
-    justifyContent: "center",
-    alignItems: "center",
-  },
+  viewfinderOverlay: { ...StyleSheet.absoluteFillObject, justifyContent: "center", alignItems: "center" },
   viewfinder: {
-    width: SCREEN_WIDTH * 0.82,
-    height: SCREEN_WIDTH * 0.82 * 1.38,
-    position: "relative",
-    justifyContent: "flex-end",
-    alignItems: "center",
-    paddingBottom: 18,
+    width: SCREEN_WIDTH * 0.82, height: SCREEN_WIDTH * 0.82 * 1.38,
+    position: "relative", justifyContent: "flex-end", alignItems: "center", paddingBottom: 18,
   },
   cornerTL: {
-    position: "absolute", top: 0, left: 0,
-    width: CORNER, height: CORNER,
+    position: "absolute", top: 0, left: 0, width: CORNER, height: CORNER,
     borderTopWidth: CORNER_W, borderLeftWidth: CORNER_W, borderTopLeftRadius: 6,
   },
   cornerTR: {
-    position: "absolute", top: 0, right: 0,
-    width: CORNER, height: CORNER,
+    position: "absolute", top: 0, right: 0, width: CORNER, height: CORNER,
     borderTopWidth: CORNER_W, borderRightWidth: CORNER_W, borderTopRightRadius: 6,
   },
   cornerBL: {
-    position: "absolute", bottom: 0, left: 0,
-    width: CORNER, height: CORNER,
+    position: "absolute", bottom: 0, left: 0, width: CORNER, height: CORNER,
     borderBottomWidth: CORNER_W, borderLeftWidth: CORNER_W, borderBottomLeftRadius: 6,
   },
   cornerBR: {
-    position: "absolute", bottom: 0, right: 0,
-    width: CORNER, height: CORNER,
+    position: "absolute", bottom: 0, right: 0, width: CORNER, height: CORNER,
     borderBottomWidth: CORNER_W, borderRightWidth: CORNER_W, borderBottomRightRadius: 6,
   },
   guideText: {
-    color: "rgba(255,255,255,0.75)",
-    fontSize: 13,
-    fontWeight: "400",
-    textAlign: "center",
-    letterSpacing: 0.5,
+    color: "rgba(255,255,255,0.75)", fontSize: 13, fontWeight: "400",
+    textAlign: "center", letterSpacing: 0.5,
   },
 
-  // Y2K 时间戳水印（取景器右下角）
-  viewfinderTimestamp: {
-    position: "absolute",
-    bottom: 140,
-    right: 28,
-    zIndex: 5,
-  },
+  // Y2K 时间戳水印
+  viewfinderTimestamp: { position: "absolute", bottom: 140, right: 28, zIndex: 5 },
   viewfinderTimestampText: {
-    color: "#FFD700",
-    fontSize: 13,
-    fontWeight: "600",
-    fontVariant: ["tabular-nums"],
-    letterSpacing: 1,
-    textShadowColor: "rgba(0,0,0,0.6)",
-    textShadowOffset: { width: 1, height: 1 },
-    textShadowRadius: 2,
+    color: "#FFD700", fontSize: 13, fontWeight: "600", fontVariant: ["tabular-nums"], letterSpacing: 1,
+    textShadowColor: "rgba(0,0,0,0.6)", textShadowOffset: { width: 1, height: 1 }, textShadowRadius: 2,
   },
 
   // ── 底部控制区 ──
   cameraControls: {
-    position: "absolute",
-    bottom: 0,
-    left: 0,
-    right: 0,
-    flexDirection: "row",
-    justifyContent: "center",
-    alignItems: "center",
-    gap: 44,
-    paddingTop: 20,
-    backgroundColor: "rgba(0,0,0,0.4)",
-    zIndex: 10,
-    elevation: 10,
+    position: "absolute", bottom: 0, left: 0, right: 0,
+    flexDirection: "row", justifyContent: "center", alignItems: "center",
+    gap: 44, paddingTop: 20, backgroundColor: "rgba(0,0,0,0.4)",
+    zIndex: 10, elevation: 10,
   },
   sideBtn: { alignItems: "center", gap: 6 },
   sideBtnIcon: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: `${Y2K.cream}CC`,
-    borderWidth: 1.5,
-    borderColor: Y2K.metalSilver,
-    justifyContent: "center",
-    alignItems: "center",
+    width: 48, height: 48, borderRadius: 24,
+    backgroundColor: `${Y2K.cream}CC`, borderWidth: 1.5, borderColor: Y2K.metalSilver,
+    justifyContent: "center", alignItems: "center",
   },
   sideBtnLabel: { color: "rgba(255,255,255,0.85)", fontSize: 11, fontWeight: "500" },
 
-  // Y2K 三层快门按钮（保留旧样式以防其他地方引用）
-  shutterOuter: {
-    width: 84,
-    height: 84,
-    borderRadius: 42,
-    borderWidth: 3,
-    borderColor: Y2K.metalSilver,
-    justifyContent: "center",
-    alignItems: "center",
-    backgroundColor: "rgba(200,184,154,0.2)",
-  },
-  shutterMiddle: {
-    width: 70,
-    height: 70,
-    borderRadius: 35,
-    borderWidth: 2,
-    borderColor: "rgba(255,255,255,0.5)",
-    justifyContent: "center",
-    alignItems: "center",
-    backgroundColor: "transparent",
-  },
-  shutterInner: {
-    width: 58,
-    height: 58,
-    borderRadius: 29,
-    backgroundColor: Y2K.cream,
-  },
-
   // Y2K 素材快门按钮
-  shutterBtnWrap: {
-    width: 90,
-    height: 90,
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  shutterBtnImg: {
-    width: 90,
-    height: 90,
-  },
+  shutterBtnWrap: { width: 90, height: 90, justifyContent: "center", alignItems: "center" },
+  shutterBtnImg: { width: 90, height: 90 },
 
   // Y2K 取景器边框素材（全屏叠层）
-  viewfinderAsset: {
-    ...StyleSheet.absoluteFillObject,
-    width: "100%",
-    height: "100%",
-    zIndex: 2,
-  },
+  viewfinderAsset: { ...StyleSheet.absoluteFillObject, width: "100%", height: "100%", zIndex: 2 },
 
   // 相机机身背景图
   cameraBodyBg: {
-    position: "absolute",
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    width: "100%",
-    height: "100%",
-    opacity: 0.35,
+    position: "absolute", top: 0, left: 0, right: 0, bottom: 0,
+    width: "100%", height: "100%", opacity: 0.35,
   },
 
   // 站位引导文字包裹
-  guideTextWrap: {
-    position: "absolute",
-    bottom: 160,
-    left: 0,
-    right: 0,
-    alignItems: "center",
-    zIndex: 3,
-  },
+  guideTextWrap: { position: "absolute", bottom: 160, left: 0, right: 0, alignItems: "center", zIndex: 3 },
 
   // ── 结果页 ──
   resultTopBar: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    paddingHorizontal: 16,
-    paddingBottom: 12,
-    backgroundColor: Y2K.cream,
+    flexDirection: "row", justifyContent: "space-between", alignItems: "center",
+    paddingHorizontal: 16, paddingBottom: 12, backgroundColor: Y2K.cream,
   },
   backBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    borderWidth: 1.5,
-    borderColor: Y2K.metalSilver,
-    backgroundColor: Y2K.warmBeige,
-    justifyContent: "center",
-    alignItems: "center",
+    width: 36, height: 36, borderRadius: 18, borderWidth: 1.5, borderColor: Y2K.metalSilver,
+    backgroundColor: Y2K.warmBeige, justifyContent: "center", alignItems: "center",
   },
   resultTitle: { fontSize: 17, fontWeight: "700", letterSpacing: 0.3 },
   resultScroll: { paddingHorizontal: 16, paddingBottom: 48, gap: 14 },
@@ -639,99 +944,123 @@ const styles = StyleSheet.create({
   sectionLabel: { fontSize: 12, fontWeight: "500", letterSpacing: 0.5, textTransform: "uppercase" },
 
   originalImageWrap: {
-    width: "100%",
-    borderRadius: 16,
-    borderWidth: 1.5,
-    borderColor: Y2K.metalSilver,
-    overflow: "hidden",
-    backgroundColor: Y2K.warmBeige,
-    position: "relative",
+    width: "100%", borderRadius: 16, borderWidth: 1.5, borderColor: Y2K.metalSilver,
+    overflow: "hidden", backgroundColor: Y2K.warmBeige, position: "relative",
   },
   originalImage: { width: "100%", height: SCREEN_WIDTH * 0.9 * 1.25 },
   timestampBadge: {
-    position: "absolute",
-    bottom: 12,
-    right: 14,
+    position: "absolute", bottom: 12, right: 14,
+    backgroundColor: "rgba(0,0,0,0.45)", paddingHorizontal: 8, paddingVertical: 3, borderRadius: 4,
   },
-  timestampText: {
-    color: "#FFD700",
-    fontSize: 13,
-    fontWeight: "600",
-    fontVariant: ["tabular-nums"],
-    letterSpacing: 1,
-    textShadowColor: "rgba(0,0,0,0.5)",
-    textShadowOffset: { width: 1, height: 1 },
-    textShadowRadius: 2,
-  },
+  timestampText: { color: "#FFD700", fontSize: 12, fontWeight: "600", letterSpacing: 0.8 },
 
-  aiSectionHeader: { flexDirection: "row", alignItems: "center", gap: 10 },
-  divider: { flex: 1, height: 1 },
-  aiLabel: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    paddingHorizontal: 14,
-    paddingVertical: 6,
-    borderRadius: 20,
-    borderWidth: 1,
-    backgroundColor: `${Y2K.candyPink}18`,
-    borderColor: `${Y2K.candyPink}50`,
-  },
-  aiLabelStar: { fontSize: 12, color: Y2K.candyPink },
-  aiLabelText: { fontSize: 13, fontWeight: "700", color: Y2K.candyPink, letterSpacing: 0.3 },
+  aiSectionHeader: { flexDirection: "row", alignItems: "center", gap: 10, marginTop: 4 },
+  divider: { flex: 1, height: 1, opacity: 0.4 },
+  aiLabel: { flexDirection: "row", alignItems: "center", gap: 6 },
+  aiLabelStar: { color: Y2K.candyPink, fontSize: 12 },
+  aiLabelText: { fontSize: 12, fontWeight: "600", color: Y2K.warmGray, letterSpacing: 0.5 },
 
-  generatingHint: {
-    fontSize: 13,
-    textAlign: "center",
-    fontVariant: ["tabular-nums"],
-  },
+  tapHint: { fontSize: 12, textAlign: "center", marginTop: -4, marginBottom: 2 },
 
   generatedGrid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 8,
+    flexDirection: "row", flexWrap: "wrap", gap: 10,
+    justifyContent: "space-between",
   },
   gridItem: {
-    width: (SCREEN_WIDTH - 32 - 8) / 2,
-    height: ((SCREEN_WIDTH - 32 - 8) / 2) * 1.25,
-    borderRadius: 12,
-    borderWidth: 1.5,
-    borderColor: Y2K.metalSilver,
-    overflow: "hidden",
-    position: "relative",
-    backgroundColor: Y2K.warmBeige,
+    width: (SCREEN_WIDTH - 32 - 10) / 2,
+    height: (SCREEN_WIDTH - 32 - 10) / 2 * 1.3,
+    borderRadius: 14, overflow: "hidden",
+    backgroundColor: Y2K.warmBeige, position: "relative",
+    borderWidth: 1, borderColor: Y2K.metalSilver,
   },
   gridImage: { width: "100%", height: "100%" },
-  placeholderItem: {
-    justifyContent: "center",
-    alignItems: "center",
-    gap: 8,
-  },
-  placeholderText: { fontSize: 12, color: Y2K.warmGray },
   indexBadge: {
-    position: "absolute",
-    top: 8,
-    left: 8,
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-    backgroundColor: Y2K.candyPink,
-    justifyContent: "center",
-    alignItems: "center",
+    position: "absolute", top: 8, left: 8,
+    width: 22, height: 22, borderRadius: 11,
+    backgroundColor: "rgba(0,0,0,0.45)", justifyContent: "center", alignItems: "center",
   },
-  indexText: { color: Y2K.white, fontSize: 11, fontWeight: "800" },
+  indexText: { color: Y2K.white, fontSize: 11, fontWeight: "700" },
+  savedBadge: {
+    position: "absolute", top: 8, right: 8,
+    width: 22, height: 22, borderRadius: 11,
+    backgroundColor: Y2K.candyPink, justifyContent: "center", alignItems: "center",
+  },
+  savedBadgeText: { color: Y2K.white, fontSize: 11, fontWeight: "700" },
+  placeholderItem: { justifyContent: "center", alignItems: "center", gap: 8 },
+  placeholderText: { color: Y2K.warmGray, fontSize: 12 },
 
-  resultActions: { marginTop: 4 },
-  retakeBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
-    paddingVertical: 14,
-    borderRadius: 50,
-    borderWidth: 1.5,
-    borderColor: Y2K.metalSilver,
-    backgroundColor: Y2K.warmBeige,
+  resultActions: { gap: 12, marginTop: 8, alignItems: "center" },
+  saveAllBtn: {
+    width: "100%", paddingVertical: 15, borderRadius: 50,
+    backgroundColor: Y2K.candyPink,
+    flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8,
+    shadowColor: Y2K.candyPink, shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.35, shadowRadius: 10,
+    elevation: 6,
   },
-  retakeBtnText: { fontSize: 14, fontWeight: "700", color: Y2K.deepBrown },
+  saveAllBtnIcon: { color: Y2K.white, fontSize: 18, fontWeight: "700" },
+  saveAllBtnText: { color: Y2K.white, fontSize: 16, fontWeight: "700", letterSpacing: 0.3 },
+  retakeBtn: {
+    flexDirection: "row", alignItems: "center", gap: 8,
+    paddingHorizontal: 28, paddingVertical: 12, borderRadius: 50,
+    borderWidth: 1.5, borderColor: Y2K.metalSilver, backgroundColor: Y2K.warmBeige,
+  },
+  retakeBtnText: { color: Y2K.deepBrown, fontSize: 15, fontWeight: "600" },
+
+  // ── 全屏图片查看器 ──
+  viewerOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: "rgba(0,0,0,0.96)",
+    zIndex: 100,
+  },
+  viewerTopBar: {
+    position: "absolute", top: 0, left: 0, right: 0,
+    paddingTop: Platform.OS === "web" ? 20 : 56,
+    paddingHorizontal: 20, paddingBottom: 12,
+    flexDirection: "row", justifyContent: "center", alignItems: "center",
+    zIndex: 10,
+  },
+  viewerCounter: {
+    color: "rgba(255,255,255,0.85)", fontSize: 15, fontWeight: "600", letterSpacing: 0.5,
+  },
+  viewerCloseBtn: {
+    position: "absolute", right: 20,
+    top: Platform.OS === "web" ? 20 : 56,
+    width: 36, height: 36, borderRadius: 18,
+    backgroundColor: "rgba(255,255,255,0.15)",
+    justifyContent: "center", alignItems: "center",
+  },
+  viewerCloseBtnText: { color: Y2K.white, fontSize: 16, fontWeight: "600" },
+  viewerImageWrap: {
+    width: SCREEN_WIDTH, height: SCREEN_HEIGHT,
+    justifyContent: "center", alignItems: "center",
+  },
+  viewerImage: { width: SCREEN_WIDTH, height: SCREEN_HEIGHT * 0.75 },
+  viewerBottomBar: {
+    position: "absolute", bottom: 0, left: 0, right: 0,
+    paddingBottom: Platform.OS === "web" ? 32 : 52,
+    paddingHorizontal: 32, paddingTop: 16,
+    alignItems: "center",
+  },
+  viewerSaveBtn: {
+    flexDirection: "row", alignItems: "center", gap: 8,
+    paddingHorizontal: 36, paddingVertical: 14, borderRadius: 50,
+    backgroundColor: Y2K.candyPink,
+    shadowColor: Y2K.candyPink, shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.4, shadowRadius: 12,
+    elevation: 8,
+  },
+  viewerSaveBtnIcon: { color: Y2K.white, fontSize: 18, fontWeight: "700" },
+  viewerSaveBtnText: { color: Y2K.white, fontSize: 16, fontWeight: "700", letterSpacing: 0.3 },
+
+  // 旧样式（保留以防引用）
+  shutterOuter: {
+    width: 84, height: 84, borderRadius: 42, borderWidth: 3, borderColor: Y2K.metalSilver,
+    justifyContent: "center", alignItems: "center", backgroundColor: "rgba(200,184,154,0.2)",
+  },
+  shutterMiddle: {
+    width: 70, height: 70, borderRadius: 35, borderWidth: 2, borderColor: "rgba(255,255,255,0.5)",
+    justifyContent: "center", alignItems: "center", backgroundColor: "transparent",
+  },
+  shutterInner: { width: 58, height: 58, borderRadius: 29, backgroundColor: Y2K.cream },
+
+  generatingHint: { fontSize: 14, textAlign: "center", marginBottom: 8 },
 });
