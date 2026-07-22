@@ -32,7 +32,7 @@ const env = {
   appSlug: "aicam",
   // S3 URL of the app logo - set this to the URL returned by generate_image when creating custom logo
   // Leave empty to use the default icon from assets/images/icon.png
-  logoUrl: "/manus-storage/icon_74c6a1d0.png",
+  logoUrl: "https://files.manuscdn.com/user_upload_by_module/session_file/309927922574062702/gHpNmGbGruIgPkrY.png",
   scheme: schemeFromBundleId,
   iosBundleId: bundleId,
   androidPackage: bundleId,
