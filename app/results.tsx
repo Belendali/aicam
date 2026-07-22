@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useState, useEffect } from "react";
 import {
   View,
   Text,
@@ -13,150 +13,251 @@ import { router, useLocalSearchParams } from "expo-router";
 import * as Haptics from "expo-haptics";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { IconSymbol } from "@/components/ui/icon-symbol";
-import { STORAGE_KEY, type HistoryItem } from "./(tabs)/gallery";
+import { useColors } from "@/hooks/use-colors";
+import type { HistoryItem } from "./(tabs)/gallery";
 
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
 const GRID_GAP = 8;
 const GRID_PADDING = 16;
 const IMAGE_SIZE = (SCREEN_WIDTH - GRID_PADDING * 2 - GRID_GAP) / 2;
 
-const Y2K = {
-  cream: "#F5F0E8",
-  warmBeige: "#EDE5D8",
-  candyPink: "#FF6B9D",
-  lavender: "#B8A9F5",
-  deepBrown: "#3D2B1F",
-  warmGray: "#8B7355",
-  metalSilver: "#C8B89A",
-  white: "#FFFFFF",
-};
+const STORAGE_KEY = "aicam_history";
+
+type TabType = "pose" | "style" | "expression";
+
+const TABS: { key: TabType; label: string; icon: string }[] = [
+  { key: "pose", label: "姿势", icon: "🧍" },
+  { key: "style", label: "风格", icon: "🎨" },
+  { key: "expression", label: "表情", icon: "😊" },
+];
 
 export default function ResultsScreen() {
+  const colors = useColors();
   const params = useLocalSearchParams<{
     imageUri: string;
-    generatedImages: string;
+    poseImages: string;
+    styleImages: string;
+    expressionImages: string;
   }>();
 
+  const [activeTab, setActiveTab] = useState<TabType>("pose");
+  const [savedImages, setSavedImages] = useState<Set<string>>(new Set());
+  const [savedToHistory, setSavedToHistory] = useState(false);
+
   const imageUri = params.imageUri ?? "";
-  const generatedImages: string[] = params.generatedImages
-    ? JSON.parse(params.generatedImages)
-    : [];
+  const poseImages: string[] = params.poseImages ? JSON.parse(params.poseImages) : [];
+  const styleImages: string[] = params.styleImages ? JSON.parse(params.styleImages) : [];
+  const expressionImages: string[] = params.expressionImages ? JSON.parse(params.expressionImages) : [];
+
+  const totalGenerated = poseImages.length + styleImages.length + expressionImages.length;
 
   // 自动保存到历史记录
   useEffect(() => {
-    if (generatedImages.length > 0 && imageUri) {
+    if (totalGenerated > 0 && !savedToHistory) {
       saveToHistory();
     }
-  }, []);
+  }, [totalGenerated]);
 
   const saveToHistory = async () => {
     try {
       const existing = await AsyncStorage.getItem(STORAGE_KEY);
       const history: HistoryItem[] = existing ? JSON.parse(existing) : [];
+
       const newItem: HistoryItem = {
         id: Date.now().toString(),
         originalUri: imageUri,
-        generatedImages,
+        poseImages,
+        styleImages,
+        expressionImages,
         createdAt: Date.now(),
       };
-      const updated = [newItem, ...history].slice(0, 50);
+
+      const updated = [newItem, ...history].slice(0, 50); // 最多保留 50 条
       await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+      setSavedToHistory(true);
     } catch (e) {
       console.error("Failed to save history:", e);
     }
   };
 
+  const getActiveImages = (): string[] => {
+    switch (activeTab) {
+      case "pose": return poseImages;
+      case "style": return styleImages;
+      case "expression": return expressionImages;
+    }
+  };
+
+  const handleSave = (uri: string) => {
+    setSavedImages((prev) => new Set([...prev, uri]));
+    if (Platform.OS !== "web") {
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    }
+  };
+
+  const handleTabPress = (tab: TabType) => {
+    setActiveTab(tab);
+    if (Platform.OS !== "web") {
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    }
+  };
+
+  const handleViewDetail = (uri: string, index: number) => {
+    router.push({
+      pathname: "/photo-detail" as const,
+      params: {
+        imageUri: uri,
+        originalUri: imageUri,
+        allImages: JSON.stringify(getActiveImages()),
+        currentIndex: index.toString(),
+      },
+    });
+  };
+
+  const activeImages = getActiveImages();
+
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { backgroundColor: colors.background }]}>
       {/* 顶部导航 */}
-      <View style={[styles.topBar, { paddingTop: Platform.OS === "web" ? 20 : 56 }]}>
+      <View style={[styles.topBar, { paddingTop: Platform.OS === "web" ? 20 : 52 }]}>
         <TouchableOpacity
           onPress={() => router.back()}
-          style={styles.backButton}
+          style={[styles.backButton, { backgroundColor: colors.surface, borderColor: colors.border }]}
         >
-          <IconSymbol name="arrow.left" size={16} color={Y2K.deepBrown} />
+          <IconSymbol name="arrow.left" size={20} color={colors.foreground} />
         </TouchableOpacity>
-        <Text style={styles.topTitle}>AI 增强结果</Text>
-        <View style={{ width: 36 }} />
+        <Text style={[styles.topTitle, { color: colors.foreground }]}>AI 生成结果</Text>
+        <View style={{ width: 40 }} />
       </View>
 
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
-        {/* 原始照片 */}
-        <View style={styles.sectionHeader}>
-          <View style={[styles.sectionDot, { backgroundColor: Y2K.metalSilver }]} />
-          <Text style={styles.sectionLabel}>原始照片</Text>
-        </View>
-        {imageUri ? (
-          <View style={styles.originalImageWrap}>
+      <ScrollView showsVerticalScrollIndicator={false}>
+        {/* 原片展示 */}
+        <View style={styles.originalSection}>
+          <View style={styles.originalHeader}>
+            <Text style={[styles.sectionLabel, { color: colors.muted }]}>原始照片</Text>
+            <View style={[styles.originalBadge, { backgroundColor: `${colors.primary}20`, borderColor: colors.primary }]}>
+              <Text style={[styles.originalBadgeText, { color: colors.primary }]}>原片</Text>
+            </View>
+          </View>
+          {imageUri ? (
             <Image
               source={{ uri: imageUri }}
-              style={styles.originalImage}
+              style={[styles.originalImage, { borderColor: colors.border }]}
               resizeMode="cover"
             />
-          </View>
-        ) : null}
-
-        {/* AI 生成区域标题 */}
-        <View style={styles.aiSectionHeader}>
-          <View style={[styles.divider, { backgroundColor: Y2K.metalSilver }]} />
-          <View style={styles.aiLabel}>
-            <Text style={styles.aiLabelEmoji}>✦</Text>
-            <Text style={styles.aiLabelText}>AI 优化姿势 & 表情</Text>
-          </View>
-          <View style={[styles.divider, { backgroundColor: Y2K.metalSilver }]} />
+          ) : null}
         </View>
 
-        {/* 生成图网格 */}
-        {generatedImages.length > 0 ? (
-          <View style={styles.grid}>
-            {generatedImages.map((uri, index) => (
-              <TouchableOpacity
-                key={index}
-                style={styles.gridItem}
-                activeOpacity={0.88}
-                onPress={() => {
-                  if (Platform.OS !== "web") {
-                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                  }
-                }}
+        {/* AI 生成统计 */}
+        <View style={[styles.statsRow, { borderColor: colors.border }]}>
+          {[
+            { count: poseImages.length, label: "姿势变体", icon: "🧍" },
+            { count: styleImages.length, label: "风格变体", icon: "🎨" },
+            { count: expressionImages.length, label: "表情变体", icon: "😊" },
+          ].map((stat, i) => (
+            <View key={i} style={styles.statItem}>
+              <Text style={styles.statIcon}>{stat.icon}</Text>
+              <Text style={[styles.statCount, { color: colors.primary }]}>{stat.count}</Text>
+              <Text style={[styles.statLabel, { color: colors.muted }]}>{stat.label}</Text>
+            </View>
+          ))}
+        </View>
+
+        {/* 分类 Tab */}
+        <View style={styles.tabContainer}>
+          {TABS.map((tab) => (
+            <TouchableOpacity
+              key={tab.key}
+              onPress={() => handleTabPress(tab.key)}
+              style={[
+                styles.tab,
+                {
+                  backgroundColor: activeTab === tab.key ? colors.primary : colors.surface,
+                  borderColor: activeTab === tab.key ? colors.primary : colors.border,
+                },
+              ]}
+            >
+              <Text style={styles.tabIcon}>{tab.icon}</Text>
+              <Text
+                style={[
+                  styles.tabLabel,
+                  { color: activeTab === tab.key ? "#FFFFFF" : colors.muted },
+                ]}
               >
-                <Image
-                  source={{ uri }}
-                  style={styles.gridImage}
-                  resizeMode="cover"
-                />
-                <View style={styles.indexBadge}>
-                  <Text style={styles.indexText}>{index + 1}</Text>
-                </View>
-              </TouchableOpacity>
-            ))}
-          </View>
-        ) : (
-          <View style={styles.emptyState}>
-            <Text style={styles.emptyIcon}>⏳</Text>
-            <Text style={styles.emptyText}>暂无生成结果</Text>
-          </View>
-        )}
+                {tab.label}
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+
+        {/* 图片网格 */}
+        <View style={styles.gridContainer}>
+          {activeImages.length === 0 ? (
+            <View style={[styles.emptyState, { borderColor: colors.border }]}>
+              <Text style={styles.emptyIcon}>⏳</Text>
+              <Text style={[styles.emptyText, { color: colors.muted }]}>
+                暂无生成结果
+              </Text>
+            </View>
+          ) : (
+            <View style={styles.grid}>
+              {activeImages.map((uri, index) => (
+                <TouchableOpacity
+                  key={index}
+                  onPress={() => handleViewDetail(uri, index)}
+                  style={[styles.gridItem, { borderColor: colors.border }]}
+                  activeOpacity={0.85}
+                >
+                  <Image
+                    source={{ uri }}
+                    style={styles.gridImage}
+                    resizeMode="cover"
+                  />
+                  {/* 保存按钮 */}
+                  <TouchableOpacity
+                    onPress={() => handleSave(uri)}
+                    style={[
+                      styles.saveButton,
+                      {
+                        backgroundColor: savedImages.has(uri)
+                          ? colors.success
+                          : "rgba(0,0,0,0.6)",
+                      },
+                    ]}
+                  >
+                    <IconSymbol
+                      name={savedImages.has(uri) ? "checkmark.circle.fill" : "square.and.arrow.down"}
+                      size={16}
+                      color="#FFFFFF"
+                    />
+                  </TouchableOpacity>
+                  {/* 序号标签 */}
+                  <View style={[styles.indexBadge, { backgroundColor: `${colors.primary}CC` }]}>
+                    <Text style={styles.indexText}>{index + 1}</Text>
+                  </View>
+                </TouchableOpacity>
+              ))}
+            </View>
+          )}
+        </View>
 
         {/* 底部操作 */}
         <View style={styles.bottomActions}>
           <TouchableOpacity
-            style={styles.actionBtnSecondary}
+            style={[styles.actionButton, { backgroundColor: colors.surface, borderColor: colors.border }]}
             onPress={() => router.replace("/")}
           >
-            <IconSymbol name="camera.fill" size={16} color={Y2K.deepBrown} />
-            <Text style={styles.actionBtnSecondaryText}>再拍一张</Text>
+            <IconSymbol name="camera.fill" size={18} color={colors.foreground} />
+            <Text style={[styles.actionButtonText, { color: colors.foreground }]}>再拍一张</Text>
           </TouchableOpacity>
           <TouchableOpacity
-            style={styles.actionBtnPrimary}
+            style={[styles.actionButton, { backgroundColor: colors.primary }]}
             onPress={() => {
-              if (Platform.OS !== "web") {
-                Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-              }
+              activeImages.forEach((uri) => handleSave(uri));
             }}
           >
-            <IconSymbol name="square.and.arrow.down" size={16} color={Y2K.white} />
-            <Text style={styles.actionBtnPrimaryText}>保存全部</Text>
+            <IconSymbol name="square.and.arrow.down" size={18} color="#FFFFFF" />
+            <Text style={[styles.actionButtonText, { color: "#FFFFFF" }]}>保存全部</Text>
           </TouchableOpacity>
         </View>
       </ScrollView>
@@ -165,113 +266,184 @@ export default function ResultsScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: Y2K.cream },
+  container: {
+    flex: 1,
+  },
   topBar: {
     flexDirection: "row",
-    justifyContent: "space-between",
     alignItems: "center",
+    justifyContent: "space-between",
     paddingHorizontal: 16,
     paddingBottom: 12,
-    backgroundColor: Y2K.cream,
   },
   backButton: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     borderWidth: 1,
-    borderColor: Y2K.metalSilver,
-    backgroundColor: Y2K.warmBeige,
     justifyContent: "center",
     alignItems: "center",
   },
-  topTitle: { fontSize: 17, fontWeight: "700", color: Y2K.deepBrown, letterSpacing: 0.3 },
-  scrollContent: { paddingHorizontal: 16, paddingBottom: 48, gap: 14 },
-  sectionHeader: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 4 },
-  sectionDot: { width: 5, height: 5, borderRadius: 3 },
-  sectionLabel: { fontSize: 12, fontWeight: "500", color: Y2K.warmGray, letterSpacing: 0.5, textTransform: "uppercase" },
-  originalImageWrap: {
-    width: "100%",
-    borderRadius: 16,
-    borderWidth: 1.5,
-    borderColor: Y2K.metalSilver,
-    overflow: "hidden",
-    backgroundColor: Y2K.warmBeige,
+  topTitle: {
+    fontSize: 17,
+    fontWeight: "600",
   },
-  originalImage: { width: "100%", height: SCREEN_WIDTH * 0.9 * 1.25 },
-  aiSectionHeader: { flexDirection: "row", alignItems: "center", gap: 10 },
-  divider: { flex: 1, height: 1 },
-  aiLabel: {
+  originalSection: {
+    paddingHorizontal: GRID_PADDING,
+    marginBottom: 16,
+  },
+  originalHeader: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
-    paddingHorizontal: 14,
-    paddingVertical: 6,
-    borderRadius: 20,
-    borderWidth: 1,
-    backgroundColor: `${Y2K.candyPink}18`,
-    borderColor: `${Y2K.candyPink}50`,
+    gap: 8,
+    marginBottom: 10,
   },
-  aiLabelEmoji: { fontSize: 12, color: Y2K.candyPink },
-  aiLabelText: { fontSize: 13, fontWeight: "700", color: Y2K.candyPink, letterSpacing: 0.3 },
-  grid: { flexDirection: "row", flexWrap: "wrap", gap: GRID_GAP },
+  sectionLabel: {
+    fontSize: 13,
+    fontWeight: "500",
+  },
+  originalBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+    borderWidth: 1,
+  },
+  originalBadgeText: {
+    fontSize: 11,
+    fontWeight: "600",
+  },
+  originalImage: {
+    width: "100%",
+    height: 200,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  statsRow: {
+    flexDirection: "row",
+    marginHorizontal: GRID_PADDING,
+    marginBottom: 16,
+    borderWidth: 1,
+    borderRadius: 12,
+    overflow: "hidden",
+  },
+  statItem: {
+    flex: 1,
+    alignItems: "center",
+    paddingVertical: 12,
+    gap: 4,
+  },
+  statIcon: {
+    fontSize: 18,
+  },
+  statCount: {
+    fontSize: 20,
+    fontWeight: "700",
+  },
+  statLabel: {
+    fontSize: 11,
+  },
+  tabContainer: {
+    flexDirection: "row",
+    paddingHorizontal: GRID_PADDING,
+    gap: 8,
+    marginBottom: 16,
+  },
+  tab: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    paddingVertical: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  tabIcon: {
+    fontSize: 15,
+  },
+  tabLabel: {
+    fontSize: 14,
+    fontWeight: "600",
+  },
+  gridContainer: {
+    paddingHorizontal: GRID_PADDING,
+    marginBottom: 16,
+  },
+  grid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: GRID_GAP,
+  },
   gridItem: {
     width: IMAGE_SIZE,
-    height: IMAGE_SIZE * 1.25,
+    height: IMAGE_SIZE * 1.3,
     borderRadius: 12,
-    borderWidth: 1.5,
-    borderColor: Y2K.metalSilver,
+    borderWidth: 1,
     overflow: "hidden",
     position: "relative",
-    backgroundColor: Y2K.warmBeige,
   },
-  gridImage: { width: "100%", height: "100%" },
+  gridImage: {
+    width: "100%",
+    height: "100%",
+  },
+  saveButton: {
+    position: "absolute",
+    bottom: 8,
+    right: 8,
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    justifyContent: "center",
+    alignItems: "center",
+  },
   indexBadge: {
     position: "absolute",
     top: 8,
     left: 8,
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-    backgroundColor: Y2K.candyPink,
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  indexText: { color: Y2K.white, fontSize: 11, fontWeight: "800" },
-  emptyState: {
-    height: 160,
+    width: 24,
+    height: 24,
     borderRadius: 12,
-    borderWidth: 1.5,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  indexText: {
+    color: "#FFFFFF",
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  emptyState: {
+    height: 200,
+    borderRadius: 12,
+    borderWidth: 1,
     borderStyle: "dashed",
-    borderColor: Y2K.metalSilver,
     justifyContent: "center",
     alignItems: "center",
-    gap: 10,
+    gap: 12,
   },
-  emptyIcon: { fontSize: 36 },
-  emptyText: { fontSize: 14, color: Y2K.warmGray },
-  bottomActions: { flexDirection: "row", gap: 12, marginTop: 4 },
-  actionBtnSecondary: {
+  emptyIcon: {
+    fontSize: 40,
+  },
+  emptyText: {
+    fontSize: 15,
+  },
+  bottomActions: {
+    flexDirection: "row",
+    gap: 12,
+    paddingHorizontal: GRID_PADDING,
+    paddingBottom: Platform.OS === "web" ? 24 : 40,
+  },
+  actionButton: {
     flex: 1,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 8,
     paddingVertical: 14,
-    borderRadius: 50,
-    borderWidth: 1.5,
-    borderColor: Y2K.metalSilver,
-    backgroundColor: Y2K.warmBeige,
+    borderRadius: 12,
+    borderWidth: 1,
   },
-  actionBtnSecondaryText: { fontSize: 14, fontWeight: "700", color: Y2K.deepBrown },
-  actionBtnPrimary: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
-    paddingVertical: 14,
-    borderRadius: 50,
-    backgroundColor: Y2K.candyPink,
+  actionButtonText: {
+    fontSize: 15,
+    fontWeight: "600",
   },
-  actionBtnPrimaryText: { fontSize: 14, fontWeight: "700", color: Y2K.white },
 });
