@@ -24,6 +24,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { IconSymbol } from "@/components/ui/icon-symbol";
 import { trpc } from "@/lib/trpc";
 import { useFlowPhase } from "@/lib/flow-context";
+import { BlurView } from "expo-blur";
 import GalleryScreen, { type HistoryRecord, HISTORY_STORAGE_KEY } from "./gallery";
 
 // ── 复古工业风色盘 ──
@@ -50,6 +51,15 @@ const C = {
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get("window");
 const VIEWFINDER_HEIGHT = SCREEN_HEIGHT * 0.52;
+
+const AI_STEPS = [
+  { icon: "🔍", label: "Detecting face & body landmarks" },
+  { icon: "📐", label: "Analyzing pose angles & balance" },
+  { icon: "✨", label: "Refining facial expression" },
+  { icon: "🎨", label: "Matching lighting & skin tone" },
+  { icon: "🖼", label: "Compositing final image" },
+  { icon: "🔄", label: "Generating 4 variations" },
+];
 
 function getTimestamp() {
   const now = new Date();
@@ -270,6 +280,8 @@ export default function CameraScreen() {
   const dot1Anim = useRef(new Animated.Value(0.3)).current;
   const dot2Anim = useRef(new Animated.Value(0.3)).current;
   const dot3Anim = useRef(new Animated.Value(0.3)).current;
+  const scanAnim = useRef(new Animated.Value(0)).current;
+  const [activeStep, setActiveStep] = useState(0);
 
   const cameraRef = useRef<CameraView>(null);
 
@@ -299,10 +311,24 @@ export default function CameraScreen() {
         ]),
       ])
     );
+    // 扫描线：0 = 顶部，1 = 底部，来回循环
+    const scanLoop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(scanAnim, { toValue: 1, duration: 1600, useNativeDriver: true }),
+        Animated.timing(scanAnim, { toValue: 0, duration: 1600, useNativeDriver: true }),
+      ])
+    );
     spinAnim.setValue(0);
+    scanAnim.setValue(0);
+    setActiveStep(0);
     spinLoop.start();
     dotLoop.start();
-    return () => { spinLoop.stop(); dotLoop.stop(); };
+    scanLoop.start();
+    // 每 1.8s 切换一个步骤
+    const stepTimer = setInterval(() => {
+      setActiveStep((s) => (s + 1) % AI_STEPS.length);
+    }, 1800);
+    return () => { spinLoop.stop(); dotLoop.stop(); scanLoop.stop(); clearInterval(stepTimer); };
   }, [flowState]);
 
   const spinInterpolate = spinAnim.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "360deg"] });
@@ -554,42 +580,76 @@ export default function CameraScreen() {
 
   // ── Loading 页 ──
   if (flowState === "generating") {
+    const scanTranslate = scanAnim.interpolate({
+      inputRange: [0, 1],
+      outputRange: [0, SCREEN_HEIGHT * 0.55],
+    });
     return (
-      <View style={[s.fill, { backgroundColor: C.body }]}>
-        {/* 顶部机身 */}
-        <View style={loadingStyles.topBar}>
-          <View style={loadingStyles.statusDot} />
-          <Text style={loadingStyles.topTitle}>AI Enhancing</Text>
-          <View style={{ width: 40 }} />
-        </View>
-
-        {/* 原图缩略 */}
+      <View style={[s.fill, { backgroundColor: C.black }]}>
+        {/* 全屏原图 */}
         {capturedUri && (
-          <View style={loadingStyles.thumbWrap}>
-            <Image source={{ uri: capturedUri }} style={loadingStyles.thumb} resizeMode="cover" />
-            <View style={loadingStyles.thumbOverlay} />
-          </View>
+          <Image
+            source={{ uri: capturedUri }}
+            style={StyleSheet.absoluteFill}
+            resizeMode="cover"
+          />
         )}
 
-        {/* 中央 Loading 区 */}
-        <View style={loadingStyles.centerArea}>
-          {/* 旋转圆环 */}
-          <Animated.View style={[loadingStyles.spinRing, { transform: [{ rotate: spinInterpolate }] }]}>
-            <View style={loadingStyles.spinRingInner} />
-          </Animated.View>
-          <Text style={loadingStyles.loadingTitle}>Analyzing pose and expression…</Text>
-          {/* 三个点动画 */}
-          <View style={loadingStyles.dotRow}>
-            {[dot1Anim, dot2Anim, dot3Anim].map((anim, i) => (
-              <Animated.View key={i} style={[loadingStyles.dot, { opacity: anim }]} />
-            ))}
-          </View>
-          <Text style={loadingStyles.loadingSub}>Generating {generatingCount}/4 enhanced photos</Text>
+        {/* 模糊遮罩 */}
+        <BlurView
+          intensity={55}
+          tint="dark"
+          style={StyleSheet.absoluteFill}
+          experimentalBlurMethod="dimezisBlurView"
+        />
+        {/* 额外暗色半透明覆盖，增强可读性 */}
+        <View style={[StyleSheet.absoluteFill, { backgroundColor: "rgba(0,0,0,0.35)" }]} />
+
+        {/* 扫描线 */}
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            loadingStyles.scanLine,
+            { transform: [{ translateY: scanTranslate }] },
+          ]}
+        />
+
+        {/* 顶部标题 */}
+        <View style={loadingStyles.topOverlay}>
+          <View style={loadingStyles.statusDot} />
+          <Text style={loadingStyles.topTitle}>AI Enhancing…</Text>
+          <Text style={loadingStyles.topCount}>{generatingCount}/4</Text>
         </View>
 
-        {/* 底部提示 */}
-        <View style={loadingStyles.bottomHint}>
-          <Text style={loadingStyles.bottomHintText}>You'll be redirected when ready</Text>
+        {/* 底部卡片：AI 步骤列表 */}
+        <View style={loadingStyles.bottomCard}>
+          {/* 当前步骤（大字） */}
+          <View style={loadingStyles.activeStepRow}>
+            <Text style={loadingStyles.activeStepIcon}>{AI_STEPS[activeStep].icon}</Text>
+            <Text style={loadingStyles.activeStepLabel}>{AI_STEPS[activeStep].label}</Text>
+            <View style={loadingStyles.dotRow}>
+              {[dot1Anim, dot2Anim, dot3Anim].map((anim, i) => (
+                <Animated.View key={i} style={[loadingStyles.dot, { opacity: anim }]} />
+              ))}
+            </View>
+          </View>
+
+          {/* 所有步骤列表 */}
+          <View style={loadingStyles.stepList}>
+            {AI_STEPS.map((step, i) => (
+              <View key={i} style={loadingStyles.stepRow}>
+                <View style={[loadingStyles.stepDot, i <= activeStep && loadingStyles.stepDotDone]} />
+                <Text style={[
+                  loadingStyles.stepText,
+                  i === activeStep && loadingStyles.stepTextActive,
+                  i < activeStep && loadingStyles.stepTextDone,
+                ]}>
+                  {step.label}
+                </Text>
+                {i < activeStep && <Text style={loadingStyles.checkMark}>✓</Text>}
+              </View>
+            ))}
+          </View>
         </View>
       </View>
     );
@@ -857,18 +917,69 @@ const confirmStyles = StyleSheet.create({
 
 // ── Loading 页样式 ──
 const loadingStyles = StyleSheet.create({
+  // 扫描线
+  scanLine: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    height: 2,
+    backgroundColor: C.accent,
+    opacity: 0.75,
+    shadowColor: C.accent,
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.9,
+    shadowRadius: 6,
+    elevation: 4,
+  },
+  // 顶部标题区
+  topOverlay: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 20,
+    paddingTop: Platform.OS === "web" ? 20 : 56,
+    paddingBottom: 16,
+    backgroundColor: "rgba(0,0,0,0.3)",
+  },
+  statusDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: C.accent },
+  topTitle: { fontSize: 15, fontWeight: "700", color: C.white, letterSpacing: 0.5 },
+  topCount: { fontSize: 13, color: "rgba(255,255,255,0.7)", fontWeight: "600" },
+  // 底部卡片
+  bottomCard: {
+    position: "absolute",
+    bottom: 0,
+    left: 0,
+    right: 0,
+    backgroundColor: "rgba(20,18,16,0.82)",
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    paddingHorizontal: 20,
+    paddingTop: 20,
+    paddingBottom: Platform.OS === "web" ? 28 : 44,
+    gap: 16,
+  },
+  // 当前步骤大字行
+  activeStepRow: { flexDirection: "row", alignItems: "center", gap: 10 },
+  activeStepIcon: { fontSize: 22 },
+  activeStepLabel: { flex: 1, fontSize: 15, fontWeight: "700", color: C.white, letterSpacing: 0.2 },
+  dotRow: { flexDirection: "row", gap: 5 },
+  dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: C.accent },
+  // 步骤列表
+  stepList: { gap: 10 },
+  stepRow: { flexDirection: "row", alignItems: "center", gap: 10 },
+  stepDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: "rgba(255,255,255,0.2)", flexShrink: 0 },
+  stepDotDone: { backgroundColor: C.accent },
+  stepText: { flex: 1, fontSize: 13, color: "rgba(255,255,255,0.45)", letterSpacing: 0.1 },
+  stepTextActive: { color: C.white, fontWeight: "600" },
+  stepTextDone: { color: "rgba(255,255,255,0.65)" },
+  checkMark: { fontSize: 12, color: C.accent, fontWeight: "700" },
+  // 不再使用但保留以防 TS 报错
   topBar: { backgroundColor: C.body, flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16, paddingTop: Platform.OS === "web" ? 16 : 52, paddingBottom: 12, borderBottomWidth: 1, borderBottomColor: C.border },
-  statusDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: C.accent },
-  topTitle: { fontSize: 16, fontWeight: "700", color: C.text, letterSpacing: 0.5 },
-  thumbWrap: { height: 180, backgroundColor: C.viewfinder, overflow: "hidden", position: "relative" },
-  thumb: { width: "100%", height: "100%" },
-  thumbOverlay: { ...StyleSheet.absoluteFillObject, backgroundColor: "rgba(0,0,0,0.45)" },
-  centerArea: { flex: 1, justifyContent: "center", alignItems: "center", gap: 16, paddingHorizontal: 32 },
-  spinRing: { width: 72, height: 72, borderRadius: 36, borderWidth: 4, borderColor: C.bodyDark, borderTopColor: C.accent, justifyContent: "center", alignItems: "center" },
-  spinRingInner: { width: 52, height: 52, borderRadius: 26, backgroundColor: C.surface },
   loadingTitle: { fontSize: 16, fontWeight: "700", color: C.text, textAlign: "center", letterSpacing: 0.3 },
-  dotRow: { flexDirection: "row", gap: 8 },
-  dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: C.accent },
   loadingSub: { fontSize: 13, color: C.textMuted, textAlign: "center" },
   bottomHint: { paddingHorizontal: 24, paddingBottom: Platform.OS === "web" ? 32 : 48, alignItems: "center" },
   bottomHintText: { fontSize: 12, color: C.textMuted, letterSpacing: 0.3 },
