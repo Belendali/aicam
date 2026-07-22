@@ -19,7 +19,7 @@ import { CameraView, useCameraPermissions } from "expo-camera";
 import * as ImagePicker from "expo-image-picker";
 import * as Haptics from "expo-haptics";
 import * as FileSystem from "expo-file-system/legacy";
-import * as MediaLibrary from "expo-media-library";
+import { saveToLibraryAsync as mlSaveToLibrary, usePermissions as mlUsePermissions } from "@/lib/media-library";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { IconSymbol } from "@/components/ui/icon-symbol";
 import { trpc } from "@/lib/trpc";
@@ -174,7 +174,7 @@ function GeneratedImageCard({
 // ── 主组件 ──
 export default function CameraScreen() {
   const [permission, requestPermission] = useCameraPermissions();
-  const [mediaPermission, requestMediaPermission] = MediaLibrary.usePermissions();
+  const [mediaPermission, requestMediaPermission] = mlUsePermissions();
   const [facing, setFacing] = useState<"back" | "front">("back");
   const [isCapturing, setIsCapturing] = useState(false);
   const [isCameraActive, setIsCameraActive] = useState(true);
@@ -402,7 +402,7 @@ export default function CameraScreen() {
         );
         localUri = downloadResult.uri;
       }
-      await MediaLibrary.saveToLibraryAsync(localUri);
+      await mlSaveToLibrary(localUri);
       if (Platform.OS !== "web") {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       }
@@ -435,7 +435,7 @@ export default function CameraScreen() {
           );
           localUri = downloadResult.uri;
         }
-        await MediaLibrary.saveToLibraryAsync(localUri);
+        await mlSaveToLibrary(localUri);
         saved++;
       }
       if (Platform.OS !== "web") {
