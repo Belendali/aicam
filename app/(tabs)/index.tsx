@@ -23,6 +23,8 @@ import { saveToLibraryAsync as mlSaveToLibrary, usePermissions as mlUsePermissio
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { IconSymbol } from "@/components/ui/icon-symbol";
 import { trpc } from "@/lib/trpc";
+import { useFlowPhase } from "@/lib/flow-context";
+import GalleryScreen, { type HistoryRecord, HISTORY_STORAGE_KEY } from "./gallery";
 import {
   Y2K_DIVIDER,
   Y2K_LOADINGSPINNER,
@@ -188,10 +190,18 @@ export default function CameraScreen() {
   const [isCapturing, setIsCapturing] = useState(false);
   const [isCameraActive, setIsCameraActive] = useState(true);
   const [timestamp] = useState(getTimestamp());
+  const { setFlowPhase } = useFlowPhase();
+  const [galleryVisible, setGalleryVisible] = useState(false);
 
   // 流程状态：camera | confirm | generating | results
   type FlowState = "camera" | "confirm" | "generating" | "results";
-  const [flowState, setFlowState] = useState<FlowState>("camera");
+  const [flowState, setFlowStateLocal] = useState<FlowState>("camera");
+
+  // 同步本地状态到全局 context（用于控制 Tab Bar 显示）
+  const setFlowState = (state: FlowState) => {
+    setFlowStateLocal(state);
+    setFlowPhase(state);
+  };
 
   const [capturedUri, setCapturedUri] = useState<string | null>(null);
   const [generatedImages, setGeneratedImages] = useState<string[]>([]);
@@ -259,25 +269,55 @@ export default function CameraScreen() {
   const pollQuery = trpc.ai.getTaskStatus.useQuery(
     { taskId: taskId ?? "" },
     {
-      enabled: !!taskId && flowState === "generating",
+      enabled: !!taskId && (flowState === "generating" || flowState === "results"),
       refetchInterval: 3000,
       refetchIntervalInBackground: true,
     }
   );
 
-  // 监听轮询结果
+  // 监听轮询结果 — 第一张图就绪立刻跳转到结果页
   useEffect(() => {
-    if (!pollQuery.data || flowState !== "generating") return;
+    if (!pollQuery.data) return;
     const { status, images } = pollQuery.data;
     if (images.length > generatingCount) {
       setGeneratingCount(images.length);
       setGeneratedImages([...images]);
+      // ✦ 核心改动：第一张图生成完毕，立刻跳转到结果页
+      if (images.length >= 1 && flowState === "generating") {
+        setFlowState("results");
+        if (Platform.OS !== "web") {
+          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+        }
+      }
     }
     if (status === "done") {
-      setFlowState("results");
+      // 确保最终状态是 results
+      if (flowState !== "results") setFlowState("results");
       setTaskId(null);
       if (Platform.OS !== "web") {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      }
+      // 自动保存到 App 相册历史
+      if (capturedUri && images.length > 0) {
+        const saveHistory = async () => {
+          try {
+            const now = new Date();
+            const dateStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+            const record: HistoryRecord = {
+              id: `${Date.now()}`,
+              originalUri: capturedUri,
+              generatedImages: [...images],
+              createdAt: dateStr,
+            };
+            const existing = await AsyncStorage.getItem(HISTORY_STORAGE_KEY);
+            const history: HistoryRecord[] = existing ? JSON.parse(existing) : [];
+            history.unshift(record);
+            await AsyncStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(history.slice(0, 50)));
+          } catch (e) {
+            console.error('Save history error:', e);
+          }
+        };
+        saveHistory();
       }
     } else if (status === "error") {
       setTaskId(null);
@@ -285,10 +325,10 @@ export default function CameraScreen() {
         setFlowState("confirm");
         Alert.alert("AI 生成失败", "请换一张照片重试");
       } else {
-        setFlowState("results");
+        if (flowState !== "results") setFlowState("results");
       }
     }
-  }, [pollQuery.data, flowState, generatingCount]);
+  }, [pollQuery.data, generatingCount]);
 
   // 将图片 URI 转成 base64 data URL
   const toBase64DataUrl = async (uri: string): Promise<string> => {
@@ -787,10 +827,42 @@ export default function CameraScreen() {
   // ── 相机取景器（Y2K 真实素材版）──
   return (
     <View style={styles.container}>
+      {/* 相册 Modal */}
+      {galleryVisible && (
+        <Modal visible transparent animationType="slide" statusBarTranslucent>
+          <GalleryScreen />
+          <TouchableOpacity
+            onPress={() => setGalleryVisible(false)}
+            style={{
+              position: "absolute",
+              top: Platform.OS === "web" ? 16 : 56,
+              right: 16,
+              zIndex: 100,
+              width: 40,
+              height: 40,
+              borderRadius: 20,
+              backgroundColor: "rgba(0,0,0,0.5)",
+              justifyContent: "center",
+              alignItems: "center",
+            }}
+          >
+            <Text style={{ color: "#fff", fontSize: 18, fontWeight: "700" }}>✕</Text>
+          </TouchableOpacity>
+        </Modal>
+      )}
       {/* 相机预览（全屏） */}
       {isCameraActive && (
         <CameraView ref={cameraRef} style={StyleSheet.absoluteFill} facing={facing} />
       )}
+
+      {/* 右上角浮动相册 icon */}
+      <TouchableOpacity
+        onPress={() => setGalleryVisible(true)}
+        style={[styles.floatingGalleryBtn, { top: Platform.OS === "web" ? 20 : 56 }]}
+        hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+      >
+        <IconSymbol name="photo.on.rectangle" size={22} color="#fff" />
+      </TouchableOpacity>
 
       {/* Y2K 取景器边框叠层（AI 生成素材） */}
       <View style={styles.viewfinderAsset} pointerEvents="none">
@@ -1211,4 +1283,19 @@ const styles = StyleSheet.create({
   shutterInner: { width: 58, height: 58, borderRadius: 29, backgroundColor: Y2K.cream },
 
   generatingHint: { fontSize: 14, textAlign: "center", marginBottom: 8 },
+
+  // 浮动相册按鈕
+  floatingGalleryBtn: {
+    position: "absolute",
+    right: 16,
+    zIndex: 20,
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: "rgba(0,0,0,0.45)",
+    justifyContent: "center",
+    alignItems: "center",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.25)",
+  },
 });

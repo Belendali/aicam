@@ -14,7 +14,15 @@ import * as Haptics from "expo-haptics";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { IconSymbol } from "@/components/ui/icon-symbol";
 import { useColors } from "@/hooks/use-colors";
-import type { HistoryItem } from "./(tabs)/gallery";
+// HistoryItem was removed; using inline type instead
+type HistoryItem = {
+  id: string;
+  originalUri: string;
+  poseImages: string[];
+  styleImages: string[];
+  expressionImages: string[];
+  createdAt: number;
+};
 
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
 const GRID_GAP = 8;
