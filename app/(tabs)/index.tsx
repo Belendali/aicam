@@ -303,7 +303,7 @@ export default function CameraScreen() {
     );
   }
 
-  // ── 相机取景器（Y2K 风格）──
+  // ── 相机取景器（Y2K 真实素材版）──
   return (
     <View style={styles.container}>
       {/* 相机预览（全屏） */}
@@ -311,50 +311,36 @@ export default function CameraScreen() {
         <CameraView ref={cameraRef} style={StyleSheet.absoluteFill} facing={facing} />
       )}
 
-      {/* 顶部 HUD */}
-      <View style={[styles.hudTop, { paddingTop: Platform.OS === "web" ? 20 : 56 }]}>
-        {/* 左：电量格 */}
-        <View style={styles.batteryWrap}>
-          <View style={styles.batteryBody}>
-            <View style={[styles.batteryCell, { backgroundColor: Y2K.candyPink }]} />
-            <View style={[styles.batteryCell, { backgroundColor: Y2K.candyPink }]} />
-            <View style={[styles.batteryCell, { backgroundColor: Y2K.candyPink }]} />
-            <View style={[styles.batteryCell, { backgroundColor: "rgba(255,255,255,0.3)" }]} />
-          </View>
-          <View style={styles.batteryTip} />
-        </View>
-
-        {/* 中：品牌名 */}
-        <Text style={styles.hudBrand}>AICam</Text>
-
-        {/* 右：翻转按钮 */}
-        <TouchableOpacity
-          onPress={() => setFacing((f: "back" | "front") => (f === "back" ? "front" : "back"))}
-          style={styles.hudIconBtn}
-        >
-          <IconSymbol name="arrow.triangle.2.circlepath" size={20} color={Y2K.white} />
-        </TouchableOpacity>
+      {/* Y2K 取景器边框叠层（AI 生成素材） */}
+      <View style={styles.viewfinderAsset} pointerEvents="none">
+        <Image
+          source={require("../../assets/images/y2k-viewfinder.png")}
+          style={{ width: "100%", height: "100%" }}
+          resizeMode="stretch"
+        />
       </View>
 
-      {/* 取景框引导线 */}
-      <View style={styles.viewfinderOverlay} pointerEvents="none">
-        <View style={styles.viewfinder}>
-          <View style={[styles.cornerTL, { borderColor: "rgba(255,255,255,0.85)" }]} />
-          <View style={[styles.cornerTR, { borderColor: "rgba(255,255,255,0.85)" }]} />
-          <View style={[styles.cornerBL, { borderColor: "rgba(255,255,255,0.85)" }]} />
-          <View style={[styles.cornerBR, { borderColor: "rgba(255,255,255,0.85)" }]} />
-          {/* 站位提示 */}
-          <Text style={styles.guideText}>让人物自然站在画面中央</Text>
-        </View>
+      {/* 站位引导文字（叠在取景器中央偏下） */}
+      <View style={styles.guideTextWrap} pointerEvents="none">
+        <Text style={styles.guideText}>让人物自然站在画面中央</Text>
       </View>
 
-      {/* Y2K 时间戳水印（取景器右下） */}
+      {/* Y2K 时间戳水印（取景器右下角） */}
       <View style={styles.viewfinderTimestamp} pointerEvents="none">
         <Text style={styles.viewfinderTimestampText}>{timestamp}</Text>
       </View>
 
-      {/* 底部控制区 */}
+      {/* 底部控制区（带相机机身背景） */}
       <View style={[styles.cameraControls, { paddingBottom: Platform.OS === "web" ? 32 : 52 }]}>
+        {/* 相机机身背景 */}
+        <View style={styles.cameraBodyBg} pointerEvents="none">
+          <Image
+            source={require("../../assets/images/y2k-camera-body.png")}
+            style={{ width: "100%", height: "100%" }}
+            resizeMode="cover"
+          />
+        </View>
+
         {/* 相册按钮 */}
         <TouchableOpacity onPress={handlePickImage} style={styles.sideBtn}>
           <View style={styles.sideBtnIcon}>
@@ -363,15 +349,17 @@ export default function CameraScreen() {
           <Text style={styles.sideBtnLabel}>相册</Text>
         </TouchableOpacity>
 
-        {/* Y2K 三层快门按钮 */}
+        {/* Y2K 快门按钮（AI 生成素材） */}
         <TouchableOpacity
           onPress={handleCapture}
-          style={styles.shutterOuter}
-          activeOpacity={0.85}
+          activeOpacity={0.8}
+          style={styles.shutterBtnWrap}
         >
-          <View style={styles.shutterMiddle}>
-            <View style={[styles.shutterInner, isCapturing && { opacity: 0.7 }]} />
-          </View>
+          <Image
+            source={require("../../assets/images/y2k-shutter-btn.png")}
+            style={[styles.shutterBtnImg, isCapturing && { opacity: 0.7, transform: [{ scale: 0.95 }] }]}
+            resizeMode="contain"
+          />
         </TouchableOpacity>
 
         {/* 翻转按钮 */}
@@ -552,7 +540,7 @@ const styles = StyleSheet.create({
   },
   sideBtnLabel: { color: "rgba(255,255,255,0.85)", fontSize: 11, fontWeight: "500" },
 
-  // Y2K 三层快门按钮
+  // Y2K 三层快门按钮（保留旧样式以防其他地方引用）
   shutterOuter: {
     width: 84,
     height: 84,
@@ -578,6 +566,48 @@ const styles = StyleSheet.create({
     height: 58,
     borderRadius: 29,
     backgroundColor: Y2K.cream,
+  },
+
+  // Y2K 素材快门按钮
+  shutterBtnWrap: {
+    width: 90,
+    height: 90,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  shutterBtnImg: {
+    width: 90,
+    height: 90,
+  },
+
+  // Y2K 取景器边框素材（全屏叠层）
+  viewfinderAsset: {
+    ...StyleSheet.absoluteFillObject,
+    width: "100%",
+    height: "100%",
+    zIndex: 2,
+  },
+
+  // 相机机身背景图
+  cameraBodyBg: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    width: "100%",
+    height: "100%",
+    opacity: 0.35,
+  },
+
+  // 站位引导文字包裹
+  guideTextWrap: {
+    position: "absolute",
+    bottom: 160,
+    left: 0,
+    right: 0,
+    alignItems: "center",
+    zIndex: 3,
   },
 
   // ── 结果页 ──
