@@ -328,7 +328,7 @@ export default function CameraScreen() {
   const [isCapturing, setIsCapturing] = useState(false);
   const [isCameraActive, setIsCameraActive] = useState(true);
   const [timestamp] = useState(getTimestamp());
-  const { setFlowPhase } = useFlowPhase();
+  const { setFlowPhase, setBackgroundTask, updateBackgroundTaskProgress, isGeneratingInBackground } = useFlowPhase();
   const [galleryVisible, setGalleryVisible] = useState(false);
 
   type FlowState = "camera" | "confirm" | "generating" | "results";
@@ -416,18 +416,25 @@ export default function CameraScreen() {
 
   const pollQuery = trpc.ai.getTaskStatus.useQuery(
     { taskId: taskId ?? "" },
-    { enabled: !!taskId && (flowState === "generating" || flowState === "results"), refetchInterval: 3000, refetchIntervalInBackground: true }
+    { enabled: !!taskId, refetchInterval: 3000, refetchIntervalInBackground: true }
   );
 
   useEffect(() => {
     if (!pollQuery.data) return;
     const { status, images } = pollQuery.data;
+    const isBackground = flowState !== "generating" && flowState !== "results";
+
     if (images.length > generatingCount) {
       setGeneratingCount(images.length);
       setGeneratedImages([...images]);
-      if (images.length >= 1 && flowState === "generating") {
+      // 前台模式：第一张完成就跳结果页
+      if (!isBackground && images.length >= 1 && flowState === "generating") {
         setFlowState("results");
         if (Platform.OS !== "web") Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+      }
+      // 后台模式：更新全局进度
+      if (isBackground && taskId) {
+        updateBackgroundTaskProgress(taskId, images.length, false);
       }
       if (currentHistoryIdRef.current) {
         const hid = currentHistoryIdRef.current;
@@ -441,10 +448,14 @@ export default function CameraScreen() {
         }).catch(() => {});
       }
     }
+
     if (status === "done") {
-      if (flowState !== "results") setFlowState("results");
+      // 前台模式：跳结果页
+      if (!isBackground && flowState !== "results") setFlowState("results");
       setTaskId(null);
       if (Platform.OS !== "web") Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      // 后台模式：清除后台任务
+      if (isBackground) setBackgroundTask(null);
       if (currentHistoryIdRef.current) {
         const hid = currentHistoryIdRef.current;
         currentHistoryIdRef.current = null;
@@ -459,8 +470,12 @@ export default function CameraScreen() {
       }
     } else if (status === "error") {
       setTaskId(null);
-      if (images.length === 0) { setFlowState("confirm"); Alert.alert("AI Generation Failed", "Please try a different photo"); }
-      else if (flowState !== "results") setFlowState("results");
+      if (isBackground) {
+        setBackgroundTask(null);
+      } else {
+        if (images.length === 0) { setFlowState("confirm"); Alert.alert("AI Generation Failed", "Please try a different photo"); }
+        else if (flowState !== "results") setFlowState("results");
+      }
     }
   }, [pollQuery.data, generatingCount]);
 
@@ -692,6 +707,28 @@ export default function CameraScreen() {
           <View style={loadingStyles.statusDot} />
           <Text style={loadingStyles.topTitle}>AI Enhancing…</Text>
           <Text style={loadingStyles.topCount}>{generatingCount}/4</Text>
+          {/* 关闭按钮：转为后台任务并返回相机 */}
+          <TouchableOpacity
+            onPress={() => {
+              // 将当前任务注册为后台任务
+              if (taskId && currentHistoryIdRef.current) {
+                setBackgroundTask({
+                  taskId,
+                  historyId: currentHistoryIdRef.current,
+                  capturedUri: capturedUri ?? "",
+                  generatedCount: generatingCount,
+                  isDone: false,
+                });
+              }
+              // 返回相机界面
+              setFlowState("camera");
+              setIsCameraActive(true);
+            }}
+            style={loadingStyles.dismissBtn}
+            hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+          >
+            <Text style={loadingStyles.dismissBtnText}>✕</Text>
+          </TouchableOpacity>
         </View>
 
         {/* 底部卡片：AI 步骤列表 */}
@@ -837,6 +874,12 @@ export default function CameraScreen() {
             <View style={cameraStyles.albumKnobInner}>
               <Text style={cameraStyles.albumKnobIcon}>⊞</Text>
             </View>
+            {/* 后台生成中角标 */}
+            {isGeneratingInBackground && (
+              <View style={cameraStyles.albumBadge}>
+                <ActivityIndicator size="small" color={C.white} style={{ transform: [{ scale: 0.55 }] }} />
+              </View>
+            )}
           </TouchableOpacity>
         </View>
       </View>
@@ -964,6 +1007,7 @@ const cameraStyles = StyleSheet.create({
   albumKnob: { width: 64, height: 64, borderRadius: 32, backgroundColor: C.knob, justifyContent: "center", alignItems: "center", shadowColor: C.black, shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.35, shadowRadius: 6, elevation: 8 },
   albumKnobInner: { width: 52, height: 52, borderRadius: 26, backgroundColor: C.bodyDark, justifyContent: "center", alignItems: "center" },
   albumKnobIcon: { fontSize: 22, color: C.text },
+  albumBadge: { position: "absolute", top: 2, right: 2, width: 18, height: 18, borderRadius: 9, backgroundColor: C.accent, justifyContent: "center", alignItems: "center" },
   // 左右侧功能键
   sideBtn: { width: 64, height: 64, borderRadius: 14, backgroundColor: C.surface, justifyContent: "center", alignItems: "center", gap: 4, shadowColor: C.black, shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.2, shadowRadius: 5, elevation: 4, borderWidth: 1, borderColor: C.border },
   sideBtnIcon: { fontSize: 22 },
@@ -1056,6 +1100,8 @@ const loadingStyles = StyleSheet.create({
   loadingSub: { fontSize: 13, color: C.textMuted, textAlign: "center" },
   bottomHint: { paddingHorizontal: 24, paddingBottom: Platform.OS === "web" ? 32 : 48, alignItems: "center" },
   bottomHintText: { fontSize: 12, color: C.textMuted, letterSpacing: 0.3 },
+  dismissBtn: { position: "absolute", top: 0, right: 0, width: 32, height: 32, borderRadius: 16, backgroundColor: "rgba(255,255,255,0.15)", justifyContent: "center", alignItems: "center" },
+  dismissBtnText: { fontSize: 14, color: C.white, fontWeight: "700" },
 });
 
 // ── 结果页样式 ──
