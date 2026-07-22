@@ -690,19 +690,21 @@ export default function CameraScreen() {
           </View>
         </View>
 
-        {/* 顶部控件行：旋钮 + 散热格栅 + 旋钮 */}
+        {/* 顶部控件行：散热格栅 + 相册旋钮 */}
         <View style={cameraStyles.topControlRow}>
-          {/* 左侧功能键 */}
-          <View style={cameraStyles.leftBtns}>
-            <SquareBtn icon="⚙" size={48} />
-            <SquareBtn icon="▶" size={48} />
-          </View>
-
           {/* 中央散热格栅 */}
-          <RidgeBlock width={SCREEN_WIDTH * 0.38} height={52} />
+          <RidgeBlock width={SCREEN_WIDTH * 0.55} height={52} />
 
-          {/* 右侧旋钮 */}
-          <Knob size={64} />
+          {/* 右侧相册旋钮 */}
+          <TouchableOpacity
+            onPress={() => setGalleryVisible(true)}
+            activeOpacity={0.8}
+            style={cameraStyles.albumKnob}
+          >
+            <View style={cameraStyles.albumKnobInner}>
+              <Text style={cameraStyles.albumKnobIcon}>⊞</Text>
+            </View>
+          </TouchableOpacity>
         </View>
       </View>
 
@@ -727,33 +729,18 @@ export default function CameraScreen() {
         <View style={cameraStyles.timestampWrap}>
           <Text style={cameraStyles.timestampText}>{timestamp}</Text>
         </View>
-        {/* 相册浮动 icon */}
-        <TouchableOpacity
-          onPress={() => setGalleryVisible(true)}
-          style={cameraStyles.galleryBtn}
-          activeOpacity={0.8}
-        >
-          <Text style={cameraStyles.galleryBtnText}>🖼</Text>
-        </TouchableOpacity>
+
       </View>
 
       {/* ── 底部控制区 ── */}
       <View style={cameraStyles.bottomBody}>
         {/* 控件行：相册方块 + 大快门 + 滚轮 */}
         <View style={cameraStyles.bottomControlRow}>
-          {/* 左侧：相册缩略 + 翻转 */}
-          <View style={cameraStyles.bottomLeft}>
-            <TouchableOpacity onPress={handlePickImage} style={cameraStyles.albumBtn} activeOpacity={0.8}>
-              <Text style={cameraStyles.albumBtnIcon}>📁</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              onPress={() => setFacing((f) => (f === "back" ? "front" : "back"))}
-              style={cameraStyles.flipBtn}
-              activeOpacity={0.8}
-            >
-              <Text style={cameraStyles.flipBtnIcon}>↺</Text>
-            </TouchableOpacity>
-          </View>
+          {/* 左侧：选择照片上传 */}
+          <TouchableOpacity onPress={handlePickImage} style={cameraStyles.sideBtn} activeOpacity={0.8}>
+            <Text style={cameraStyles.sideBtnIcon}>🖼</Text>
+            <Text style={cameraStyles.sideBtnLabel}>相册</Text>
+          </TouchableOpacity>
 
           {/* 中央大快门 */}
           <TouchableOpacity
@@ -771,12 +758,15 @@ export default function CameraScreen() {
             </View>
           </TouchableOpacity>
 
-          {/* 右侧滚轮 */}
-          <View style={cameraStyles.scrollWheel}>
-            {Array.from({ length: 8 }).map((_, i) => (
-              <View key={i} style={cameraStyles.scrollWheelRidge} />
-            ))}
-          </View>
+          {/* 右侧：翻转摄像头 */}
+          <TouchableOpacity
+            onPress={() => setFacing((f) => (f === "back" ? "front" : "back"))}
+            style={cameraStyles.sideBtn}
+            activeOpacity={0.8}
+          >
+            <Text style={cameraStyles.sideBtnIcon}>↺</Text>
+            <Text style={cameraStyles.sideBtnLabel}>翻转</Text>
+          </TouchableOpacity>
         </View>
       </View>
 
@@ -837,6 +827,14 @@ const cameraStyles = StyleSheet.create({
   // 右侧滚轮
   scrollWheel: { width: 36, height: 88, borderRadius: 10, backgroundColor: C.bodyDark, justifyContent: "space-evenly", alignItems: "center", paddingVertical: 6, shadowColor: C.black, shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.3, shadowRadius: 5, elevation: 5 },
   scrollWheelRidge: { width: 28, height: 5, borderRadius: 2.5, backgroundColor: C.knob },
+  // 相册旋钮（右上角）
+  albumKnob: { width: 64, height: 64, borderRadius: 32, backgroundColor: C.knob, justifyContent: "center", alignItems: "center", shadowColor: C.black, shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.35, shadowRadius: 6, elevation: 8 },
+  albumKnobInner: { width: 52, height: 52, borderRadius: 26, backgroundColor: C.bodyDark, justifyContent: "center", alignItems: "center" },
+  albumKnobIcon: { fontSize: 22, color: C.text },
+  // 左右侧功能键
+  sideBtn: { width: 64, height: 64, borderRadius: 14, backgroundColor: C.surface, justifyContent: "center", alignItems: "center", gap: 4, shadowColor: C.black, shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.2, shadowRadius: 5, elevation: 4, borderWidth: 1, borderColor: C.border },
+  sideBtnIcon: { fontSize: 22 },
+  sideBtnLabel: { fontSize: 10, color: C.textMuted, fontWeight: "600", letterSpacing: 0.3 },
 });
 
 // ── 确认页样式 ──
