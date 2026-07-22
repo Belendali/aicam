@@ -16,24 +16,24 @@ import {
 import { useState, useCallback, useRef, useEffect } from "react";
 import { useFocusEffect } from "expo-router";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { ScreenContainer } from "@/components/screen-container";
-import { IconSymbol } from "@/components/ui/icon-symbol";
-import {
-  Y2K_PANELHEADER,
-  Y2K_DIVIDER,
-  Y2K_PHOTOFRAME,
-  Y2K_BADGESAVED,
-} from "@/constants/y2k-assets";
 
-const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get("window");
+const { width: SCREEN_WIDTH } = Dimensions.get("window");
 
-const Y2K = {
-  cream: "#F5F0E8",
-  warmBeige: "#EDE5D8",
-  candyPink: "#FF6B9D",
-  deepBrown: "#3D2B1F",
-  warmGray: "#8B7355",
-  metalSilver: "#C8B89A",
+// ── 复古工业风色盘（与 index.tsx 保持一致） ──
+const C = {
+  body: "#C8BEA8",
+  bodyDark: "#A09880",
+  bodyLight: "#DDD6C8",
+  surface: "#D4CCBA",
+  border: "#B8B0A0",
+  text: "#3A3228",
+  textMuted: "#7A7060",
+  textLight: "#F0EBE0",
+  accent: "#E8623A",
+  viewfinder: "#0A0A0A",
+  gridLine: "rgba(255,255,255,0.25)",
+  white: "#FFFFFF",
+  black: "#000000",
 };
 
 export interface HistoryRecord {
@@ -50,6 +50,7 @@ export const HISTORY_STORAGE_KEY = "aicam_history_v2";
 function CompareModal({ record, onClose }: { record: HistoryRecord; onClose: () => void }) {
   const [viewerIndex, setViewerIndex] = useState<number | null>(null);
   const fadeAnim = useRef(new Animated.Value(0)).current;
+  const flatListRef = useRef<FlatList>(null);
 
   useEffect(() => {
     Animated.timing(fadeAnim, { toValue: 1, duration: 220, useNativeDriver: true }).start();
@@ -59,17 +60,19 @@ function CompareModal({ record, onClose }: { record: HistoryRecord; onClose: () 
     Animated.timing(fadeAnim, { toValue: 0, duration: 160, useNativeDriver: true }).start(onClose);
   };
 
+  // 全屏查看器
   if (viewerIndex !== null) {
     const imgs = record.generatedImages;
     return (
-      <View style={styles.fullscreenViewer}>
-        <View style={styles.viewerTopBar}>
-          <Text style={styles.viewerCounter}>{viewerIndex + 1} / {imgs.length}</Text>
-          <TouchableOpacity onPress={() => setViewerIndex(null)} style={styles.viewerCloseBtn} hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}>
-            <Text style={styles.viewerCloseBtnText}>✕</Text>
+      <View style={cmpStyles.fullscreen}>
+        <View style={cmpStyles.viewerTopBar}>
+          <Text style={cmpStyles.viewerCounter}>{viewerIndex + 1} / {imgs.length}</Text>
+          <TouchableOpacity onPress={() => setViewerIndex(null)} style={cmpStyles.viewerCloseBtn} hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}>
+            <Text style={cmpStyles.viewerCloseBtnText}>✕</Text>
           </TouchableOpacity>
         </View>
         <FlatList
+          ref={flatListRef}
           data={imgs}
           horizontal
           pagingEnabled
@@ -79,8 +82,8 @@ function CompareModal({ record, onClose }: { record: HistoryRecord; onClose: () 
           onMomentumScrollEnd={(e) => setViewerIndex(Math.round(e.nativeEvent.contentOffset.x / SCREEN_WIDTH))}
           keyExtractor={(_, i) => `fv-${i}`}
           renderItem={({ item }) => (
-            <View style={styles.viewerImageWrap}>
-              <Image source={{ uri: item }} style={styles.viewerImage} resizeMode="contain" />
+            <View style={cmpStyles.viewerImageWrap}>
+              <Image source={{ uri: item }} style={cmpStyles.viewerImage} resizeMode="contain" />
             </View>
           )}
         />
@@ -89,42 +92,53 @@ function CompareModal({ record, onClose }: { record: HistoryRecord; onClose: () 
   }
 
   return (
-    <Animated.View style={[styles.compareOverlay, { opacity: fadeAnim }]}>
-      <View style={[styles.compareTopBar, { paddingTop: Platform.OS === "web" ? 16 : 56 }]}>
-        <Image source={Y2K_PANELHEADER} style={styles.compareHeaderBg} resizeMode="cover" />
-        <View style={styles.compareHeaderContent}>
-          <TouchableOpacity onPress={handleClose} style={styles.backBtn} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-            <IconSymbol name="arrow.left" size={18} color={Y2K.deepBrown} />
-          </TouchableOpacity>
-          <Text style={styles.compareTitle}>对比查看</Text>
-          <View style={{ width: 36 }} />
-        </View>
+    <Animated.View style={[cmpStyles.overlay, { opacity: fadeAnim }]}>
+      {/* 顶部导航 */}
+      <View style={cmpStyles.topBar}>
+        <TouchableOpacity onPress={handleClose} style={cmpStyles.backBtn} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+          <Text style={cmpStyles.backBtnText}>←</Text>
+        </TouchableOpacity>
+        <Text style={cmpStyles.topTitle}>对比查看</Text>
+        <View style={{ width: 40 }} />
       </View>
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.compareScroll}>
-        <Text style={styles.compareDate}>{record.createdAt}</Text>
-        <Text style={styles.sectionLabel}>原始照片</Text>
-        <View style={styles.originalWrap}>
-          <Image source={{ uri: record.originalUri }} style={styles.originalImg} resizeMode="cover" />
-          <Image source={Y2K_PHOTOFRAME} style={styles.originalFrame} resizeMode="stretch" />
+
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={cmpStyles.scroll}>
+        <Text style={cmpStyles.dateText}>{record.createdAt}</Text>
+
+        {/* 原图 */}
+        <Text style={cmpStyles.sectionLabel}>原始照片</Text>
+        <View style={cmpStyles.originalWrap}>
+          <Image source={{ uri: record.originalUri }} style={cmpStyles.originalImg} resizeMode="cover" />
+          {/* 网格线 */}
+          <View style={StyleSheet.absoluteFill} pointerEvents="none">
+            <View style={{ position: "absolute", top: "33%", left: 0, right: 0, height: 0.5, backgroundColor: C.gridLine }} />
+            <View style={{ position: "absolute", top: "66%", left: 0, right: 0, height: 0.5, backgroundColor: C.gridLine }} />
+            <View style={{ position: "absolute", left: "33%", top: 0, bottom: 0, width: 0.5, backgroundColor: C.gridLine }} />
+            <View style={{ position: "absolute", left: "66%", top: 0, bottom: 0, width: 0.5, backgroundColor: C.gridLine }} />
+          </View>
         </View>
-        <Image source={Y2K_DIVIDER} style={styles.dividerImg} resizeMode="contain" />
-        <View style={styles.aiHeader}>
-          <View style={styles.aiLine} />
-          <Text style={styles.aiLabel}>✦ AI 优化姿势 & 表情</Text>
-          <View style={styles.aiLine} />
+
+        {/* 分隔 */}
+        <View style={cmpStyles.divider}>
+          <View style={cmpStyles.dividerLine} />
+          <Text style={cmpStyles.dividerText}>AI 优化版本</Text>
+          <View style={cmpStyles.dividerLine} />
         </View>
-        <Text style={styles.tapHint}>点击图片可全屏查看</Text>
-        <View style={styles.generatedGrid}>
+
+        <Text style={cmpStyles.tapHint}>点击图片可全屏查看</Text>
+
+        {/* 生成图网格 */}
+        <View style={cmpStyles.grid}>
           {record.generatedImages.map((uri, i) => (
-            <TouchableOpacity key={i} onPress={() => setViewerIndex(i)} activeOpacity={0.85} style={styles.gridItem}>
-              <Image source={{ uri }} style={styles.gridImg} resizeMode="cover" />
-              <View style={styles.indexBadge}><Text style={styles.indexText}>{i + 1}</Text></View>
-              <Image source={Y2K_BADGESAVED} style={styles.gridBadge} resizeMode="contain" />
+            <TouchableOpacity key={i} onPress={() => setViewerIndex(i)} activeOpacity={0.85} style={cmpStyles.gridItem}>
+              <Image source={{ uri }} style={cmpStyles.gridImg} resizeMode="cover" />
+              <View style={cmpStyles.indexBadge}><Text style={cmpStyles.indexText}>{i + 1}</Text></View>
             </TouchableOpacity>
           ))}
           {record.generatedImages.length < 4 && Array.from({ length: 4 - record.generatedImages.length }).map((_, i) => (
-            <View key={`ph-${i}`} style={[styles.gridItem, styles.placeholderItem]}>
-              <ActivityIndicator size="small" color={Y2K.candyPink} />
+            <View key={`ph-${i}`} style={[cmpStyles.gridItem, cmpStyles.placeholder]}>
+              <ActivityIndicator size="small" color={C.accent} />
+              <Text style={cmpStyles.placeholderText}>生成中…</Text>
             </View>
           ))}
         </View>
@@ -133,8 +147,39 @@ function CompareModal({ record, onClose }: { record: HistoryRecord; onClose: () 
   );
 }
 
+const cmpStyles = StyleSheet.create({
+  overlay: { flex: 1, backgroundColor: C.body },
+  topBar: { backgroundColor: C.body, flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16, paddingTop: Platform.OS === "web" ? 16 : 52, paddingBottom: 12, borderBottomWidth: 1, borderBottomColor: C.border },
+  backBtn: { width: 40, height: 40, borderRadius: 10, backgroundColor: C.surface, justifyContent: "center", alignItems: "center", borderWidth: 1, borderColor: C.border },
+  backBtnText: { fontSize: 20, color: C.text },
+  topTitle: { fontSize: 16, fontWeight: "700", color: C.text, letterSpacing: 0.5 },
+  scroll: { padding: 16, gap: 12 },
+  dateText: { fontSize: 12, color: C.textMuted, textAlign: "center", marginBottom: 4 },
+  sectionLabel: { fontSize: 12, color: C.textMuted, fontWeight: "600", letterSpacing: 1, textTransform: "uppercase", marginBottom: 8 },
+  originalWrap: { width: "100%", aspectRatio: 3 / 4, borderRadius: 12, overflow: "hidden", position: "relative", backgroundColor: C.viewfinder },
+  originalImg: { width: "100%", height: "100%" },
+  divider: { flexDirection: "row", alignItems: "center", gap: 12, marginVertical: 4 },
+  dividerLine: { flex: 1, height: 1, backgroundColor: C.border },
+  dividerText: { fontSize: 12, color: C.textMuted, fontWeight: "700", letterSpacing: 1 },
+  tapHint: { fontSize: 12, color: C.textMuted, textAlign: "center", marginBottom: 4 },
+  grid: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  gridItem: { width: (SCREEN_WIDTH - 32 - 8) / 2, aspectRatio: 3 / 4, borderRadius: 10, overflow: "hidden", position: "relative", backgroundColor: C.surface },
+  gridImg: { width: "100%", height: "100%" },
+  indexBadge: { position: "absolute", top: 8, left: 8, width: 24, height: 24, borderRadius: 12, backgroundColor: "rgba(0,0,0,0.5)", justifyContent: "center", alignItems: "center" },
+  indexText: { fontSize: 11, color: C.white, fontWeight: "700" },
+  placeholder: { alignItems: "center", justifyContent: "center", gap: 6 },
+  placeholderText: { fontSize: 11, color: C.textMuted },
+  fullscreen: { flex: 1, backgroundColor: C.black },
+  viewerTopBar: { position: "absolute", top: 0, left: 0, right: 0, zIndex: 10, flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingTop: Platform.OS === "web" ? 16 : 56, paddingHorizontal: 20, paddingBottom: 12, backgroundColor: "rgba(0,0,0,0.5)" },
+  viewerCounter: { fontSize: 14, color: C.white, fontWeight: "600" },
+  viewerCloseBtn: { width: 36, height: 36, borderRadius: 18, backgroundColor: "rgba(255,255,255,0.15)", justifyContent: "center", alignItems: "center" },
+  viewerCloseBtnText: { fontSize: 16, color: C.white, fontWeight: "700" },
+  viewerImageWrap: { width: SCREEN_WIDTH, flex: 1, justifyContent: "center", alignItems: "center" },
+  viewerImage: { width: SCREEN_WIDTH, height: "80%" },
+});
+
 // ── 相册主页 ──
-export default function GalleryScreen() {
+export default function GalleryScreen({ onClose }: { onClose?: () => void }) {
   const [records, setRecords] = useState<HistoryRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedRecord, setSelectedRecord] = useState<HistoryRecord | null>(null);
@@ -165,68 +210,87 @@ export default function GalleryScreen() {
 
   if (loading) {
     return (
-      <ScreenContainer containerClassName="bg-background">
-        <View style={styles.emptyWrap}><ActivityIndicator size="large" color={Y2K.candyPink} /></View>
-      </ScreenContainer>
+      <View style={[galStyles.fill, galStyles.center, { backgroundColor: C.body }]}>
+        <ActivityIndicator size="large" color={C.accent} />
+      </View>
     );
   }
 
   return (
-    <ScreenContainer containerClassName="bg-background">
-      <View style={[styles.topBar, { paddingTop: Platform.OS === "web" ? 16 : 0 }]}>
-        <Image source={Y2K_PANELHEADER} style={styles.topBannerImg} resizeMode="cover" />
-        <View style={styles.topBarOverlay}>
-          <Text style={styles.topBarTitle}>✦ 我的相册</Text>
-          <Text style={styles.topBarSub}>{records.length} 条记录</Text>
-        </View>
+    <View style={[galStyles.fill, { backgroundColor: C.body }]}>
+      {/* 顶部导航 */}
+      <View style={galStyles.topBar}>
+        {onClose ? (
+          <TouchableOpacity onPress={onClose} style={galStyles.closeBtn} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+            <Text style={galStyles.closeBtnText}>✕</Text>
+          </TouchableOpacity>
+        ) : <View style={{ width: 40 }} />}
+        <Text style={galStyles.topTitle}>我的相册</Text>
+        <Text style={galStyles.topCount}>{records.length} 条</Text>
       </View>
 
       {records.length === 0 ? (
-        <View style={styles.emptyWrap}>
-          <Text style={styles.emptyEmoji}>📷</Text>
-          <Text style={styles.emptyTitle}>还没有拍摄记录</Text>
-          <Text style={styles.emptySub}>拍摄并生成优化照片后，会自动保存到这里</Text>
+        <View style={[galStyles.fill, galStyles.center, { gap: 12, paddingHorizontal: 40 }]}>
+          <View style={galStyles.emptyIconWrap}>
+            <Text style={{ fontSize: 36 }}>📷</Text>
+          </View>
+          <Text style={galStyles.emptyTitle}>还没有拍摄记录</Text>
+          <Text style={galStyles.emptySub}>拍摄并生成优化照片后，会自动保存到这里</Text>
         </View>
       ) : (
         <FlatList
           data={records}
           keyExtractor={(item) => item.id}
-          contentContainerStyle={styles.listContent}
+          contentContainerStyle={galStyles.listContent}
           showsVerticalScrollIndicator={false}
           renderItem={({ item }) => (
-            <TouchableOpacity onPress={() => setSelectedRecord(item)} activeOpacity={0.88} style={[styles.card, !item.isComplete && styles.cardInProgress]}>
-              <View style={styles.cardThumbWrap}>
-                <Image source={{ uri: item.originalUri }} style={styles.cardThumb} resizeMode="cover" />
-                <Image source={Y2K_PHOTOFRAME} style={styles.cardThumbFrame} resizeMode="stretch" />
+            <TouchableOpacity
+              onPress={() => setSelectedRecord(item)}
+              activeOpacity={0.88}
+              style={[galStyles.card, !item.isComplete && galStyles.cardInProgress]}
+            >
+              {/* 原图缩略 */}
+              <View style={galStyles.thumbWrap}>
+                <Image source={{ uri: item.originalUri }} style={galStyles.thumb} resizeMode="cover" />
                 {!item.isComplete && (
-                  <View style={styles.cardInProgressBadge}>
-                    <ActivityIndicator size="small" color="#fff" />
+                  <View style={galStyles.inProgressBadge}>
+                    <ActivityIndicator size="small" color={C.white} />
                   </View>
                 )}
               </View>
-              <View style={styles.cardRight}>
-                <View style={styles.cardDateRow}>
-                  <Text style={styles.cardDate}>{item.createdAt}</Text>
+
+              {/* 右侧内容 */}
+              <View style={galStyles.cardRight}>
+                <View style={galStyles.cardTopRow}>
+                  <Text style={galStyles.cardDate}>{item.createdAt}</Text>
                   {!item.isComplete && (
-                    <View style={styles.generatingTag}>
-                      <Text style={styles.generatingTagText}>生成中</Text>
+                    <View style={galStyles.generatingTag}>
+                      <Text style={galStyles.generatingTagText}>生成中</Text>
                     </View>
                   )}
                 </View>
-                <View style={styles.cardPreviewRow}>
+                <View style={galStyles.previewRow}>
                   {item.generatedImages.slice(0, 4).map((uri, i) => (
-                    <Image key={i} source={{ uri }} style={styles.cardPreviewImg} resizeMode="cover" />
+                    <Image key={i} source={{ uri }} style={galStyles.previewImg} resizeMode="cover" />
                   ))}
                   {item.generatedImages.length < 4 && Array.from({ length: 4 - item.generatedImages.length }).map((_, i) => (
-                    <View key={`ph-${i}`} style={[styles.cardPreviewImg, styles.cardPreviewPlaceholder]}>
-                      <ActivityIndicator size="small" color={Y2K.candyPink} />
+                    <View key={`ph-${i}`} style={[galStyles.previewImg, galStyles.previewPlaceholder]}>
+                      <ActivityIndicator size="small" color={C.accent} />
                     </View>
                   ))}
                 </View>
-                <Text style={styles.cardHint}>{item.isComplete ? '点击查看对比 →' : `已生成 ${item.generatedImages.length}/4 张`}</Text>
+                <Text style={galStyles.cardHint}>
+                  {item.isComplete ? "点击查看对比 →" : `已生成 ${item.generatedImages.length}/4 张`}
+                </Text>
               </View>
-              <TouchableOpacity onPress={() => handleDelete(item.id)} style={styles.deleteBtn} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-                <Text style={styles.deleteBtnText}>✕</Text>
+
+              {/* 删除按钮 */}
+              <TouchableOpacity
+                onPress={() => handleDelete(item.id)}
+                style={galStyles.deleteBtn}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              >
+                <Text style={galStyles.deleteBtnText}>✕</Text>
               </TouchableOpacity>
             </TouchableOpacity>
           )}
@@ -238,67 +302,60 @@ export default function GalleryScreen() {
           <CompareModal record={selectedRecord} onClose={() => setSelectedRecord(null)} />
         </Modal>
       )}
-    </ScreenContainer>
+    </View>
   );
 }
 
-const styles = StyleSheet.create({
-  topBar: { position: "relative", height: 72, overflow: "hidden" },
-  topBannerImg: { position: "absolute", width: "100%", height: "100%" },
-  topBarOverlay: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 20, paddingVertical: 12 },
-  topBarTitle: { fontSize: 18, fontWeight: "700", color: Y2K.deepBrown, letterSpacing: 1 },
-  topBarSub: { fontSize: 12, color: Y2K.warmGray },
-  emptyWrap: { flex: 1, alignItems: "center", justifyContent: "center", gap: 12, paddingHorizontal: 40 },
-  emptyEmoji: { fontSize: 56 },
-  emptyTitle: { fontSize: 18, fontWeight: "700", color: Y2K.deepBrown },
-  emptySub: { fontSize: 13, color: Y2K.warmGray, textAlign: "center", lineHeight: 20 },
+const galStyles = StyleSheet.create({
+  fill: { flex: 1 },
+  center: { justifyContent: "center", alignItems: "center" },
+  topBar: {
+    backgroundColor: C.body,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 16,
+    paddingTop: Platform.OS === "web" ? 16 : 52,
+    paddingBottom: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: C.border,
+  },
+  closeBtn: { width: 40, height: 40, borderRadius: 10, backgroundColor: C.surface, justifyContent: "center", alignItems: "center", borderWidth: 1, borderColor: C.border },
+  closeBtnText: { fontSize: 16, color: C.text, fontWeight: "700" },
+  topTitle: { fontSize: 16, fontWeight: "700", color: C.text, letterSpacing: 0.5 },
+  topCount: { fontSize: 13, color: C.textMuted, minWidth: 40, textAlign: "right" },
+  emptyIconWrap: { width: 80, height: 80, borderRadius: 20, backgroundColor: C.surface, justifyContent: "center", alignItems: "center", borderWidth: 1, borderColor: C.border },
+  emptyTitle: { fontSize: 17, fontWeight: "700", color: C.text },
+  emptySub: { fontSize: 13, color: C.textMuted, textAlign: "center", lineHeight: 20 },
   listContent: { padding: 16, gap: 12 },
-  card: { flexDirection: "row", backgroundColor: "#FFF8F2", borderRadius: 16, padding: 12, gap: 12, borderWidth: 1, borderColor: Y2K.metalSilver, position: "relative" },
-  cardThumbWrap: { width: 80, height: 100, borderRadius: 10, overflow: "hidden", position: "relative" },
-  cardThumb: { width: "100%", height: "100%" },
-  cardThumbFrame: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 },
+  card: {
+    flexDirection: "row",
+    backgroundColor: C.surface,
+    borderRadius: 14,
+    padding: 12,
+    gap: 12,
+    borderWidth: 1,
+    borderColor: C.border,
+    position: "relative",
+    shadowColor: C.black,
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.12,
+    shadowRadius: 4,
+    elevation: 3,
+  },
+  cardInProgress: { borderColor: C.accent, borderWidth: 1.5 },
+  thumbWrap: { width: 72, height: 92, borderRadius: 8, overflow: "hidden", position: "relative", backgroundColor: C.viewfinder },
+  thumb: { width: "100%", height: "100%" },
+  inProgressBadge: { position: "absolute", bottom: 4, right: 4, width: 22, height: 22, borderRadius: 11, backgroundColor: "rgba(232,98,58,0.85)", alignItems: "center", justifyContent: "center" },
   cardRight: { flex: 1, gap: 6 },
-  cardInProgress: { borderColor: Y2K.candyPink, borderWidth: 1.5 },
-  cardInProgressBadge: { position: "absolute", bottom: 4, right: 4, width: 22, height: 22, borderRadius: 11, backgroundColor: "rgba(255,107,157,0.85)", alignItems: "center", justifyContent: "center" },
-  cardDateRow: { flexDirection: "row", alignItems: "center", gap: 6 },
-  cardDate: { fontSize: 11, color: Y2K.warmGray },
-  generatingTag: { backgroundColor: Y2K.candyPink, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 8 },
-  generatingTagText: { fontSize: 10, color: "#fff", fontWeight: "700" },
-  cardPreviewRow: { flexDirection: "row", gap: 4 },
-  cardPreviewImg: { width: 44, height: 56, borderRadius: 6, backgroundColor: Y2K.warmBeige },
-  cardPreviewPlaceholder: { alignItems: "center", justifyContent: "center" },
-  cardHint: { fontSize: 11, color: Y2K.candyPink, fontWeight: "600" },
-  deleteBtn: { position: "absolute", top: 8, right: 8, width: 22, height: 22, borderRadius: 11, backgroundColor: Y2K.warmBeige, alignItems: "center", justifyContent: "center" },
-  deleteBtnText: { fontSize: 10, color: Y2K.warmGray, fontWeight: "700" },
-  compareOverlay: { flex: 1, backgroundColor: Y2K.cream },
-  compareTopBar: { position: "relative", height: 100, overflow: "hidden" },
-  compareHeaderBg: { position: "absolute", width: "100%", height: "100%" },
-  compareHeaderContent: { flex: 1, flexDirection: "row", alignItems: "flex-end", paddingHorizontal: 16, paddingBottom: 12 },
-  backBtn: { width: 36, height: 36, borderRadius: 18, backgroundColor: "rgba(255,255,255,0.6)", alignItems: "center", justifyContent: "center" },
-  compareTitle: { flex: 1, textAlign: "center", fontSize: 16, fontWeight: "700", color: Y2K.deepBrown },
-  compareDate: { fontSize: 12, color: Y2K.warmGray, textAlign: "center", marginTop: 12, marginBottom: 4 },
-  compareScroll: { padding: 20, gap: 16 },
-  sectionLabel: { fontSize: 13, fontWeight: "600", color: Y2K.warmGray, letterSpacing: 0.5 },
-  originalWrap: { width: "100%", aspectRatio: 3 / 4, borderRadius: 16, overflow: "hidden", position: "relative" },
-  originalImg: { width: "100%", height: "100%" },
-  originalFrame: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 },
-  dividerImg: { width: "100%", height: 40, opacity: 0.8 },
-  aiHeader: { flexDirection: "row", alignItems: "center", gap: 8 },
-  aiLine: { flex: 1, height: 1, backgroundColor: Y2K.metalSilver },
-  aiLabel: { fontSize: 12, fontWeight: "700", color: Y2K.deepBrown, letterSpacing: 0.5 },
-  tapHint: { fontSize: 11, color: Y2K.warmGray, textAlign: "center" },
-  generatedGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  gridItem: { width: (SCREEN_WIDTH - 40 - 8) / 2, aspectRatio: 3 / 4, borderRadius: 12, overflow: "hidden", position: "relative", backgroundColor: Y2K.warmBeige },
-  gridImg: { width: "100%", height: "100%" },
-  indexBadge: { position: "absolute", top: 8, left: 8, width: 22, height: 22, borderRadius: 11, backgroundColor: "rgba(0,0,0,0.45)", alignItems: "center", justifyContent: "center" },
-  indexText: { fontSize: 11, color: "#fff", fontWeight: "700" },
-  gridBadge: { position: "absolute", bottom: 6, right: 6, width: 32, height: 32 },
-  placeholderItem: { alignItems: "center", justifyContent: "center" },
-  fullscreenViewer: { flex: 1, backgroundColor: "#000" },
-  viewerTopBar: { position: "absolute", top: 0, left: 0, right: 0, zIndex: 10, flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingTop: Platform.OS === "web" ? 16 : 56, paddingHorizontal: 20, paddingBottom: 12, backgroundColor: "rgba(0,0,0,0.4)" },
-  viewerCounter: { fontSize: 14, color: "#fff", fontWeight: "600" },
-  viewerCloseBtn: { width: 36, height: 36, borderRadius: 18, backgroundColor: "rgba(255,255,255,0.2)", alignItems: "center", justifyContent: "center" },
-  viewerCloseBtnText: { fontSize: 16, color: "#fff", fontWeight: "700" },
-  viewerImageWrap: { width: SCREEN_WIDTH, height: SCREEN_HEIGHT, alignItems: "center", justifyContent: "center" },
-  viewerImage: { width: SCREEN_WIDTH, height: SCREEN_HEIGHT },
+  cardTopRow: { flexDirection: "row", alignItems: "center", gap: 6 },
+  cardDate: { fontSize: 11, color: C.textMuted },
+  generatingTag: { backgroundColor: C.accent, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 8 },
+  generatingTagText: { fontSize: 10, color: C.white, fontWeight: "700" },
+  previewRow: { flexDirection: "row", gap: 4 },
+  previewImg: { width: 40, height: 52, borderRadius: 6, backgroundColor: C.bodyDark },
+  previewPlaceholder: { alignItems: "center", justifyContent: "center" },
+  cardHint: { fontSize: 11, color: C.accent, fontWeight: "600" },
+  deleteBtn: { position: "absolute", top: 8, right: 8, width: 22, height: 22, borderRadius: 11, backgroundColor: C.bodyDark, alignItems: "center", justifyContent: "center" },
+  deleteBtnText: { fontSize: 10, color: C.textLight, fontWeight: "700" },
 });
