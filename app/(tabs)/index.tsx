@@ -213,6 +213,9 @@ export default function CameraScreen() {
   const [viewerVisible, setViewerVisible] = useState(false);
   const [viewerInitialIndex, setViewerInitialIndex] = useState(0);
 
+  // 当前正在生成的历史记录 ID（用于中途退出时更新记录）
+  const currentHistoryIdRef = useRef<string | null>(null);
+
   // Loading 动画
   const spinAnim = useRef(new Animated.Value(0)).current;
   const pulseAnim = useRef(new Animated.Value(1)).current;
@@ -282,12 +285,24 @@ export default function CameraScreen() {
     if (images.length > generatingCount) {
       setGeneratingCount(images.length);
       setGeneratedImages([...images]);
-      // ✦ 核心改动：第一张图生成完毕，立刻跳转到结果页
+      // ❖ 核心改动：第一张图生成完毕，立刻跳转到结果页
       if (images.length >= 1 && flowState === "generating") {
         setFlowState("results");
         if (Platform.OS !== "web") {
           Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
         }
+      }
+      // 实时更新历史记录中的 generatedImages（中途退出时相册里也能看到已生成的图）
+      if (currentHistoryIdRef.current) {
+        const hid = currentHistoryIdRef.current;
+        AsyncStorage.getItem(HISTORY_STORAGE_KEY).then((raw) => {
+          const history: HistoryRecord[] = raw ? JSON.parse(raw) : [];
+          const idx = history.findIndex((r) => r.id === hid);
+          if (idx !== -1) {
+            history[idx] = { ...history[idx], generatedImages: [...images] };
+            AsyncStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(history));
+          }
+        }).catch(() => {});
       }
     }
     if (status === "done") {
@@ -297,27 +312,18 @@ export default function CameraScreen() {
       if (Platform.OS !== "web") {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       }
-      // 自动保存到 App 相册历史
-      if (capturedUri && images.length > 0) {
-        const saveHistory = async () => {
-          try {
-            const now = new Date();
-            const dateStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-            const record: HistoryRecord = {
-              id: `${Date.now()}`,
-              originalUri: capturedUri,
-              generatedImages: [...images],
-              createdAt: dateStr,
-            };
-            const existing = await AsyncStorage.getItem(HISTORY_STORAGE_KEY);
-            const history: HistoryRecord[] = existing ? JSON.parse(existing) : [];
-            history.unshift(record);
-            await AsyncStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(history.slice(0, 50)));
-          } catch (e) {
-            console.error('Save history error:', e);
+      // 标记历史记录为已完成
+      if (currentHistoryIdRef.current) {
+        const hid = currentHistoryIdRef.current;
+        currentHistoryIdRef.current = null;
+        AsyncStorage.getItem(HISTORY_STORAGE_KEY).then((raw) => {
+          const history: HistoryRecord[] = raw ? JSON.parse(raw) : [];
+          const idx = history.findIndex((r) => r.id === hid);
+          if (idx !== -1) {
+            history[idx] = { ...history[idx], generatedImages: [...images], isComplete: true };
+            AsyncStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(history));
           }
-        };
-        saveHistory();
+        }).catch(() => {});
       }
     } else if (status === "error") {
       setTaskId(null);
@@ -347,6 +353,28 @@ export default function CameraScreen() {
     setGeneratingCount(0);
     setTaskId(null);
     setSavedToAppSet(new Set());
+
+    // 立即创建一条「生成中」的历史记录，中途退出时也能在相册里看到
+    const historyId = `${Date.now()}`;
+    currentHistoryIdRef.current = historyId;
+    try {
+      const now = new Date();
+      const dateStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+      const partialRecord: HistoryRecord = {
+        id: historyId,
+        originalUri: uri,
+        generatedImages: [],
+        createdAt: dateStr,
+        isComplete: false,
+      };
+      const existing = await AsyncStorage.getItem(HISTORY_STORAGE_KEY);
+      const history: HistoryRecord[] = existing ? JSON.parse(existing) : [];
+      history.unshift(partialRecord);
+      await AsyncStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(history.slice(0, 50)));
+    } catch (e) {
+      console.error('Create partial history error:', e);
+    }
+
     try {
       const imageUri = await toBase64DataUrl(uri);
       startMutation.mutate({ imageUri });
@@ -708,20 +736,13 @@ export default function CameraScreen() {
           resizeMode="repeat"
         />
 
-        {/* 顶部标题栏（Y2K 横幅） */}
-        <View style={[styles.resultTopBarWrap, { paddingTop: Platform.OS === "web" ? 0 : 44 }]}>
-          <Image
-            source={Y2K_PANELHEADER}
-            style={styles.resultTopBannerBg}
-            resizeMode="cover"
-          />
-          <View style={styles.resultTopBarContent}>
-            <TouchableOpacity onPress={handleRetake} style={styles.backBtn}>
-              <IconSymbol name="arrow.left" size={16} color={Y2K.deepBrown} />
-            </TouchableOpacity>
-            <Text style={[styles.resultTitle, { color: Y2K.deepBrown }]}>AI 优化结果</Text>
-            <View style={{ width: 36 }} />
-          </View>
+        {/* 顶部标题栏（干净线性布局，正确处理 SafeArea） */}
+        <View style={[styles.resultHeader, { paddingTop: Platform.OS === "web" ? 16 : 56 }]}>
+          <TouchableOpacity onPress={handleRetake} style={styles.backBtn} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+            <IconSymbol name="arrow.left" size={18} color={Y2K.deepBrown} />
+          </TouchableOpacity>
+          <Text style={styles.resultTitle}>AI 优化结果</Text>
+          <View style={{ width: 36 }} />
         </View>
 
         <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.resultScroll}>
@@ -1131,17 +1152,11 @@ const styles = StyleSheet.create({
   guideTextWrap: { position: "absolute", bottom: 160, left: 0, right: 0, alignItems: "center", zIndex: 3 },
 
   // ── 结果页 ──
-  resultTopBarWrap: { position: "relative", height: 88, overflow: "hidden" },
-  resultTopBannerBg: { position: "absolute", width: "100%", height: "100%" },
-  resultTopBarContent: {
-    position: "absolute", bottom: 0, left: 0, right: 0,
-    flexDirection: "row", justifyContent: "space-between", alignItems: "center",
-    paddingHorizontal: 16, paddingBottom: 12,
-    backgroundColor: "rgba(245,240,232,0.5)",
-  },
-  resultTopBar: {
-    flexDirection: "row", justifyContent: "space-between", alignItems: "center",
-    paddingHorizontal: 16, paddingBottom: 12, backgroundColor: Y2K.cream,
+  resultHeader: {
+    flexDirection: "row", alignItems: "center", justifyContent: "space-between",
+    paddingHorizontal: 16, paddingBottom: 14,
+    backgroundColor: Y2K.cream,
+    borderBottomWidth: 1, borderBottomColor: Y2K.metalSilver,
   },
   backBtn: {
     width: 36, height: 36, borderRadius: 18, borderWidth: 1.5, borderColor: Y2K.metalSilver,

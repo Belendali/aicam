@@ -41,6 +41,7 @@ export interface HistoryRecord {
   originalUri: string;
   generatedImages: string[];
   createdAt: string;
+  isComplete?: boolean;
 }
 
 export const HISTORY_STORAGE_KEY = "aicam_history_v2";
@@ -193,13 +194,25 @@ export default function GalleryScreen() {
           contentContainerStyle={styles.listContent}
           showsVerticalScrollIndicator={false}
           renderItem={({ item }) => (
-            <TouchableOpacity onPress={() => setSelectedRecord(item)} activeOpacity={0.88} style={styles.card}>
+            <TouchableOpacity onPress={() => setSelectedRecord(item)} activeOpacity={0.88} style={[styles.card, !item.isComplete && styles.cardInProgress]}>
               <View style={styles.cardThumbWrap}>
                 <Image source={{ uri: item.originalUri }} style={styles.cardThumb} resizeMode="cover" />
                 <Image source={Y2K_PHOTOFRAME} style={styles.cardThumbFrame} resizeMode="stretch" />
+                {!item.isComplete && (
+                  <View style={styles.cardInProgressBadge}>
+                    <ActivityIndicator size="small" color="#fff" />
+                  </View>
+                )}
               </View>
               <View style={styles.cardRight}>
-                <Text style={styles.cardDate}>{item.createdAt}</Text>
+                <View style={styles.cardDateRow}>
+                  <Text style={styles.cardDate}>{item.createdAt}</Text>
+                  {!item.isComplete && (
+                    <View style={styles.generatingTag}>
+                      <Text style={styles.generatingTagText}>生成中</Text>
+                    </View>
+                  )}
+                </View>
                 <View style={styles.cardPreviewRow}>
                   {item.generatedImages.slice(0, 4).map((uri, i) => (
                     <Image key={i} source={{ uri }} style={styles.cardPreviewImg} resizeMode="cover" />
@@ -210,7 +223,7 @@ export default function GalleryScreen() {
                     </View>
                   ))}
                 </View>
-                <Text style={styles.cardHint}>点击查看对比 →</Text>
+                <Text style={styles.cardHint}>{item.isComplete ? '点击查看对比 →' : `已生成 ${item.generatedImages.length}/4 张`}</Text>
               </View>
               <TouchableOpacity onPress={() => handleDelete(item.id)} style={styles.deleteBtn} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
                 <Text style={styles.deleteBtnText}>✕</Text>
@@ -245,7 +258,12 @@ const styles = StyleSheet.create({
   cardThumb: { width: "100%", height: "100%" },
   cardThumbFrame: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 },
   cardRight: { flex: 1, gap: 6 },
+  cardInProgress: { borderColor: Y2K.candyPink, borderWidth: 1.5 },
+  cardInProgressBadge: { position: "absolute", bottom: 4, right: 4, width: 22, height: 22, borderRadius: 11, backgroundColor: "rgba(255,107,157,0.85)", alignItems: "center", justifyContent: "center" },
+  cardDateRow: { flexDirection: "row", alignItems: "center", gap: 6 },
   cardDate: { fontSize: 11, color: Y2K.warmGray },
+  generatingTag: { backgroundColor: Y2K.candyPink, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 8 },
+  generatingTagText: { fontSize: 10, color: "#fff", fontWeight: "700" },
   cardPreviewRow: { flexDirection: "row", gap: 4 },
   cardPreviewImg: { width: 44, height: 56, borderRadius: 6, backgroundColor: Y2K.warmBeige },
   cardPreviewPlaceholder: { alignItems: "center", justifyContent: "center" },
