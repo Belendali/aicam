@@ -98,7 +98,7 @@ function CompareModal({ record, onClose }: { record: HistoryRecord; onClose: () 
         <TouchableOpacity onPress={handleClose} style={cmpStyles.backBtn} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
           <Text style={cmpStyles.backBtnText}>←</Text>
         </TouchableOpacity>
-        <Text style={cmpStyles.topTitle}>对比查看</Text>
+        <Text style={cmpStyles.topTitle}>Compare</Text>
         <View style={{ width: 40 }} />
       </View>
 
@@ -106,7 +106,7 @@ function CompareModal({ record, onClose }: { record: HistoryRecord; onClose: () 
         <Text style={cmpStyles.dateText}>{record.createdAt}</Text>
 
         {/* 原图 */}
-        <Text style={cmpStyles.sectionLabel}>原始照片</Text>
+        <Text style={cmpStyles.sectionLabel}>Original Photo</Text>
         <View style={cmpStyles.originalWrap}>
           <Image source={{ uri: record.originalUri }} style={cmpStyles.originalImg} resizeMode="cover" />
           {/* 网格线 */}
@@ -121,11 +121,11 @@ function CompareModal({ record, onClose }: { record: HistoryRecord; onClose: () 
         {/* 分隔 */}
         <View style={cmpStyles.divider}>
           <View style={cmpStyles.dividerLine} />
-          <Text style={cmpStyles.dividerText}>AI 优化版本</Text>
+          <Text style={cmpStyles.dividerText}>AI Enhanced</Text>
           <View style={cmpStyles.dividerLine} />
         </View>
 
-        <Text style={cmpStyles.tapHint}>点击图片可全屏查看</Text>
+        <Text style={cmpStyles.tapHint}>Tap to view fullscreen</Text>
 
         {/* 生成图网格 */}
         <View style={cmpStyles.grid}>
@@ -138,7 +138,7 @@ function CompareModal({ record, onClose }: { record: HistoryRecord; onClose: () 
           {record.generatedImages.length < 4 && Array.from({ length: 4 - record.generatedImages.length }).map((_, i) => (
             <View key={`ph-${i}`} style={[cmpStyles.gridItem, cmpStyles.placeholder]}>
               <ActivityIndicator size="small" color={C.accent} />
-              <Text style={cmpStyles.placeholderText}>生成中…</Text>
+              <Text style={cmpStyles.placeholderText}>Generating…</Text>
             </View>
           ))}
         </View>
@@ -198,9 +198,9 @@ export default function GalleryScreen({ onClose }: { onClose?: () => void }) {
   useFocusEffect(useCallback(() => { loadHistory(); }, []));
 
   const handleDelete = (id: string) => {
-    Alert.alert("删除记录", "确定要删除这条记录吗？", [
-      { text: "取消", style: "cancel" },
-      { text: "删除", style: "destructive", onPress: async () => {
+    Alert.alert("Delete Record", "Are you sure you want to delete this record?", [
+      { text: "Cancel", style: "cancel" },
+      { text: "Delete", style: "destructive", onPress: async () => {
         const updated = records.filter((r) => r.id !== id);
         setRecords(updated);
         await AsyncStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(updated));
@@ -225,8 +225,8 @@ export default function GalleryScreen({ onClose }: { onClose?: () => void }) {
             <Text style={galStyles.closeBtnText}>✕</Text>
           </TouchableOpacity>
         ) : <View style={{ width: 40 }} />}
-        <Text style={galStyles.topTitle}>我的相册</Text>
-        <Text style={galStyles.topCount}>{records.length} 条</Text>
+        <Text style={galStyles.topTitle}>My Album</Text>
+          <Text style={galStyles.topCount}>{records.length}</Text>
       </View>
 
       {records.length === 0 ? (
@@ -234,8 +234,8 @@ export default function GalleryScreen({ onClose }: { onClose?: () => void }) {
           <View style={galStyles.emptyIconWrap}>
             <Text style={{ fontSize: 36 }}>📷</Text>
           </View>
-          <Text style={galStyles.emptyTitle}>还没有拍摄记录</Text>
-          <Text style={galStyles.emptySub}>拍摄并生成优化照片后，会自动保存到这里</Text>
+          <Text style={galStyles.emptyTitle}>No photos yet</Text>
+          <Text style={galStyles.emptySub}>Take a photo and generate enhancements — they'll appear here automatically</Text>
         </View>
       ) : (
         <FlatList
@@ -265,7 +265,7 @@ export default function GalleryScreen({ onClose }: { onClose?: () => void }) {
                   <Text style={galStyles.cardDate}>{item.createdAt}</Text>
                   {!item.isComplete && (
                     <View style={galStyles.generatingTag}>
-                      <Text style={galStyles.generatingTagText}>生成中</Text>
+                      <Text style={galStyles.generatingTagText}>Generating</Text>
                     </View>
                   )}
                 </View>
@@ -280,7 +280,7 @@ export default function GalleryScreen({ onClose }: { onClose?: () => void }) {
                   ))}
                 </View>
                 <Text style={galStyles.cardHint}>
-                  {item.isComplete ? "点击查看对比 →" : `已生成 ${item.generatedImages.length}/4 张`}
+                  {item.isComplete ? "Tap to compare →" : `${item.generatedImages.length}/4 generated`}
                 </Text>
               </View>
 

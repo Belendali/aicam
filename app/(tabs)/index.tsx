@@ -191,7 +191,7 @@ function ImageViewer({
           onPress={() => onSaveToSystem(images[currentIndex], currentIndex)}
           activeOpacity={0.8}
         >
-          <Text style={viewerStyles.saveBtnText}>↓  保存到相册</Text>
+           <Text style={viewerStyles.saveBtnText}>↓  Save to Photos</Text>
         </TouchableOpacity>
       </View>
     </Animated.View>
@@ -311,7 +311,7 @@ export default function CameraScreen() {
     onSuccess: (data: { taskId: string }) => { setTaskId(data.taskId); },
     onError: () => {
       setFlowState("confirm");
-      Alert.alert("提交失败", "请检查网络连接后重试");
+      Alert.alert("Submission Failed", "Please check your network connection and try again");
     },
   });
 
@@ -360,7 +360,7 @@ export default function CameraScreen() {
       }
     } else if (status === "error") {
       setTaskId(null);
-      if (images.length === 0) { setFlowState("confirm"); Alert.alert("AI 生成失败", "请换一张照片重试"); }
+      if (images.length === 0) { setFlowState("confirm"); Alert.alert("AI Generation Failed", "Please try a different photo"); }
       else if (flowState !== "results") setFlowState("results");
     }
   }, [pollQuery.data, generatingCount]);
@@ -395,7 +395,7 @@ export default function CameraScreen() {
     } catch (e) {
       console.error("Failed to read image:", e);
       setFlowState("confirm");
-      Alert.alert("读取图片失败", "请重试");
+      Alert.alert("Failed to Read Image", "Please try again");
     }
   };
 
@@ -411,7 +411,7 @@ export default function CameraScreen() {
         setFlowState("confirm");
       }
     } catch (e) {
-      Alert.alert("拍照失败", "请重试");
+      Alert.alert("Capture Failed", "Please try again");
     } finally {
       setIsCapturing(false);
     }
@@ -454,7 +454,7 @@ export default function CameraScreen() {
     try {
       if (!mediaPermission?.granted) {
         const { granted } = await requestMediaPermission();
-        if (!granted) { Alert.alert("需要相册权限", "请在设置中允许 AICam 访问你的相册"); return; }
+        if (!granted) { Alert.alert("Photos Access Required", "Please allow AICam to access your photos in Settings"); return; }
       }
       let localUri = uri;
       if (uri.startsWith("http")) {
@@ -463,8 +463,8 @@ export default function CameraScreen() {
       }
       await mlSaveToLibrary(localUri);
       if (Platform.OS !== "web") Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      Alert.alert("已保存", `第 ${index + 1} 张已保存到相册 ✓`);
-    } catch (e) { Alert.alert("保存失败", "请重试"); }
+      Alert.alert("Saved", `Photo ${index + 1} saved to Photos ✓`);
+    } catch (e) { Alert.alert("Save Failed", "Please try again"); }
   };
 
   const handleSaveAll = async () => {
@@ -472,7 +472,7 @@ export default function CameraScreen() {
     try {
       if (!mediaPermission?.granted) {
         const { granted } = await requestMediaPermission();
-        if (!granted) { Alert.alert("需要相册权限", "请在设置中允许 AICam 访问你的相册"); return; }
+        if (!granted) { Alert.alert("Photos Access Required", "Please allow AICam to access your photos in Settings"); return; }
       }
       let saved = 0;
       for (let i = 0; i < generatedImages.length; i++) {
@@ -485,8 +485,8 @@ export default function CameraScreen() {
         saved++;
       }
       if (Platform.OS !== "web") Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      Alert.alert("全部保存成功", `${saved} 张照片已保存到你的相册 ✓`);
-    } catch (e) { Alert.alert("保存失败", "请重试"); }
+      Alert.alert("All Saved", `${saved} photos saved to your Photos library ✓`);
+    } catch (e) { Alert.alert("Save Failed", "Please try again"); }
   };
 
   // ── 权限页 ──
@@ -498,10 +498,10 @@ export default function CameraScreen() {
         <View style={permStyles.iconWrap}>
           <Text style={{ fontSize: 40 }}>📷</Text>
         </View>
-        <Text style={permStyles.title}>需要相机权限</Text>
-        <Text style={permStyles.sub}>AICam 需要访问你的相机来拍摄照片</Text>
+        <Text style={permStyles.title}>Camera Access Required</Text>
+        <Text style={permStyles.sub}>AICam needs access to your camera to take photos</Text>
         <TouchableOpacity onPress={requestPermission} style={permStyles.btn} activeOpacity={0.8}>
-          <Text style={permStyles.btnText}>授权相机</Text>
+          <Text style={permStyles.btnText}>Allow Camera</Text>
         </TouchableOpacity>
       </View>
     );
@@ -516,7 +516,7 @@ export default function CameraScreen() {
           <TouchableOpacity onPress={handleRetake} style={confirmStyles.backBtn} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
             <Text style={confirmStyles.backBtnText}>←</Text>
           </TouchableOpacity>
-          <Text style={confirmStyles.topTitle}>确认照片</Text>
+          <Text style={confirmStyles.topTitle}>Confirm Photo</Text>
           <View style={{ width: 40 }} />
         </View>
 
@@ -536,15 +536,15 @@ export default function CameraScreen() {
 
         {/* 底部控制区 */}
         <View style={confirmStyles.bottomArea}>
-          <Text style={confirmStyles.hintText}>这张照片可以吗？</Text>
+          <Text style={confirmStyles.hintText}>Use this photo?</Text>
           <View style={confirmStyles.btnRow}>
             {/* 重拍 */}
             <TouchableOpacity onPress={handleRetake} style={confirmStyles.retakeBtn} activeOpacity={0.8}>
-              <Text style={confirmStyles.retakeBtnText}>重新拍摄</Text>
+              <Text style={confirmStyles.retakeBtnText}>Retake</Text>
             </TouchableOpacity>
             {/* 确认优化 */}
             <TouchableOpacity onPress={handleConfirm} style={confirmStyles.confirmBtn} activeOpacity={0.8}>
-              <Text style={confirmStyles.confirmBtnText}>优化姿势 & 表情</Text>
+              <Text style={confirmStyles.confirmBtnText}>Enhance Pose & Expression</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -559,7 +559,7 @@ export default function CameraScreen() {
         {/* 顶部机身 */}
         <View style={loadingStyles.topBar}>
           <View style={loadingStyles.statusDot} />
-          <Text style={loadingStyles.topTitle}>AI 正在优化</Text>
+          <Text style={loadingStyles.topTitle}>AI Enhancing</Text>
           <View style={{ width: 40 }} />
         </View>
 
@@ -577,19 +577,19 @@ export default function CameraScreen() {
           <Animated.View style={[loadingStyles.spinRing, { transform: [{ rotate: spinInterpolate }] }]}>
             <View style={loadingStyles.spinRingInner} />
           </Animated.View>
-          <Text style={loadingStyles.loadingTitle}>AI 正在分析姿势和表情</Text>
+          <Text style={loadingStyles.loadingTitle}>Analyzing pose and expression…</Text>
           {/* 三个点动画 */}
           <View style={loadingStyles.dotRow}>
             {[dot1Anim, dot2Anim, dot3Anim].map((anim, i) => (
               <Animated.View key={i} style={[loadingStyles.dot, { opacity: anim }]} />
             ))}
           </View>
-          <Text style={loadingStyles.loadingSub}>正在生成 {generatingCount}/4 张优化照片</Text>
+          <Text style={loadingStyles.loadingSub}>Generating {generatingCount}/4 enhanced photos</Text>
         </View>
 
         {/* 底部提示 */}
         <View style={loadingStyles.bottomHint}>
-          <Text style={loadingStyles.bottomHintText}>生成完成后将自动跳转</Text>
+          <Text style={loadingStyles.bottomHintText}>You'll be redirected when ready</Text>
         </View>
       </View>
     );
@@ -604,13 +604,13 @@ export default function CameraScreen() {
           <TouchableOpacity onPress={handleRetake} style={resultStyles.backBtn} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
             <Text style={resultStyles.backBtnText}>←</Text>
           </TouchableOpacity>
-          <Text style={resultStyles.topTitle}>AI 优化结果</Text>
+          <Text style={resultStyles.topTitle}>AI Enhanced Results</Text>
           <View style={{ width: 40 }} />
         </View>
 
         <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={resultStyles.scroll}>
           {/* 原图 */}
-          <Text style={resultStyles.sectionLabel}>原始照片</Text>
+          <Text style={resultStyles.sectionLabel}>Original Photo</Text>
           <View style={resultStyles.originalWrap}>
             <Image source={{ uri: capturedUri }} style={resultStyles.originalImage} resizeMode="cover" />
             <View style={resultStyles.originalGrid} pointerEvents="none">
@@ -625,12 +625,12 @@ export default function CameraScreen() {
           {/* 分隔 */}
           <View style={resultStyles.divider}>
             <View style={resultStyles.dividerLine} />
-            <Text style={resultStyles.dividerText}>AI 优化版本</Text>
+            <Text style={resultStyles.dividerText}>AI Enhanced</Text>
             <View style={resultStyles.dividerLine} />
           </View>
 
           {/* 生成图网格 */}
-          <Text style={resultStyles.tapHint}>点击图片可放大查看</Text>
+          <Text style={resultStyles.tapHint}>Tap to enlarge</Text>
           <View style={resultStyles.grid}>
             {generatedImages.map((uri: string, index: number) => (
               <GeneratedImageCard
@@ -645,7 +645,7 @@ export default function CameraScreen() {
               [0, 1, 2, 3].slice(generatedImages.length).map((_, i) => (
                 <View key={`ph-${i}`} style={[resultStyles.gridItem, resultStyles.placeholder]}>
                   <ActivityIndicator size="small" color={C.accent} />
-                  <Text style={resultStyles.placeholderText}>生成中…</Text>
+                  <Text style={resultStyles.placeholderText}>Generating…</Text>
                 </View>
               ))}
           </View>
@@ -654,11 +654,11 @@ export default function CameraScreen() {
           <View style={resultStyles.actions}>
             {generatedImages.length > 0 && (
               <TouchableOpacity onPress={handleSaveAll} style={resultStyles.saveAllBtn} activeOpacity={0.8}>
-                <Text style={resultStyles.saveAllBtnText}>↓  全部保存到相册</Text>
+                <Text style={resultStyles.saveAllBtnText}>↓  Save All to Photos</Text>
               </TouchableOpacity>
             )}
             <TouchableOpacity onPress={handleRetake} style={resultStyles.retakeBtn} activeOpacity={0.8}>
-              <Text style={resultStyles.retakeBtnText}>再拍一张</Text>
+              <Text style={resultStyles.retakeBtnText}>New Photo</Text>
             </TouchableOpacity>
           </View>
         </ScrollView>
@@ -693,7 +693,7 @@ export default function CameraScreen() {
         {/* 顶部控件行：散热格栅 + 相册旋钮 */}
         <View style={cameraStyles.topControlRow}>
           {/* 中央散热格栅 */}
-          <RidgeBlock width={SCREEN_WIDTH * 0.55} height={52} />
+          <RidgeBlock width={SCREEN_WIDTH * 0.55} height={40} />
 
           {/* 右侧相册旋钮 */}
           <TouchableOpacity
@@ -739,7 +739,7 @@ export default function CameraScreen() {
           {/* 左侧：选择照片上传 */}
           <TouchableOpacity onPress={handlePickImage} style={cameraStyles.sideBtn} activeOpacity={0.8}>
             <Text style={cameraStyles.sideBtnIcon}>🖼</Text>
-            <Text style={cameraStyles.sideBtnLabel}>相册</Text>
+            <Text style={cameraStyles.sideBtnLabel}>Album</Text>
           </TouchableOpacity>
 
           {/* 中央大快门 */}
@@ -765,7 +765,7 @@ export default function CameraScreen() {
             activeOpacity={0.8}
           >
             <Text style={cameraStyles.sideBtnIcon}>↺</Text>
-            <Text style={cameraStyles.sideBtnLabel}>翻转</Text>
+            <Text style={cameraStyles.sideBtnLabel}>Flip</Text>
           </TouchableOpacity>
         </View>
       </View>
@@ -806,7 +806,7 @@ const cameraStyles = StyleSheet.create({
   statusLed: { width: 8, height: 8, borderRadius: 4, backgroundColor: "#4ADE80" },
   topControlRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   leftBtns: { gap: 8 },
-  viewfinderWrap: { flex: 1, marginHorizontal: 0, backgroundColor: C.viewfinder, overflow: "hidden", position: "relative" },
+  viewfinderWrap: { flex: 1, marginHorizontal: 14, borderRadius: 4, backgroundColor: C.viewfinder, overflow: "hidden", position: "relative" },
   timestampWrap: { position: "absolute", bottom: 12, right: 14 },
   timestampText: { fontSize: 13, color: "#FF8C00", fontFamily: Platform.OS === "ios" ? "Courier New" : "monospace", fontWeight: "700", letterSpacing: 1 },
   galleryBtn: { position: "absolute", top: 14, right: 14, width: 40, height: 40, borderRadius: 10, backgroundColor: "rgba(0,0,0,0.5)", justifyContent: "center", alignItems: "center" },
