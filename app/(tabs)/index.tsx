@@ -25,6 +25,7 @@ import { IconSymbol } from "@/components/ui/icon-symbol";
 import { trpc } from "@/lib/trpc";
 import { useFlowPhase } from "@/lib/flow-context";
 import { BlurView } from "expo-blur";
+import Svg, { Circle, Rect, Line, Path, Polyline, G } from "react-native-svg";
 import GalleryScreen, { type HistoryRecord, HISTORY_STORAGE_KEY } from "./gallery";
 
 // ── 复古工业风色盘 ──
@@ -52,13 +53,85 @@ const C = {
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get("window");
 const VIEWFINDER_HEIGHT = SCREEN_HEIGHT * 0.52;
 
-const AI_STEPS = [
-  { icon: "🔍", label: "Detecting face & body landmarks" },
-  { icon: "📐", label: "Analyzing pose angles & balance" },
-  { icon: "✨", label: "Refining facial expression" },
-  { icon: "🎨", label: "Matching lighting & skin tone" },
-  { icon: "🖼", label: "Compositing final image" },
-  { icon: "🔄", label: "Generating 4 variations" },
+// 复古工业风格 SVG 图标组件
+function IconScan({ size = 20, color = "#E8623A" }: { size?: number; color?: string }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Rect x="3" y="3" width="7" height="7" rx="1" stroke={color} strokeWidth="1.8" />
+      <Rect x="14" y="3" width="7" height="7" rx="1" stroke={color} strokeWidth="1.8" />
+      <Rect x="3" y="14" width="7" height="7" rx="1" stroke={color} strokeWidth="1.8" />
+      <Line x1="14" y1="14" x2="21" y2="14" stroke={color} strokeWidth="1.8" strokeLinecap="round" />
+      <Line x1="14" y1="18" x2="21" y2="18" stroke={color} strokeWidth="1.8" strokeLinecap="round" />
+      <Line x1="14" y1="21" x2="18" y2="21" stroke={color} strokeWidth="1.8" strokeLinecap="round" />
+    </Svg>
+  );
+}
+
+function IconRuler({ size = 20, color = "#E8623A" }: { size?: number; color?: string }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Rect x="2" y="8" width="20" height="8" rx="1.5" stroke={color} strokeWidth="1.8" />
+      <Line x1="6" y1="8" x2="6" y2="12" stroke={color} strokeWidth="1.5" strokeLinecap="round" />
+      <Line x1="10" y1="8" x2="10" y2="11" stroke={color} strokeWidth="1.5" strokeLinecap="round" />
+      <Line x1="14" y1="8" x2="14" y2="12" stroke={color} strokeWidth="1.5" strokeLinecap="round" />
+      <Line x1="18" y1="8" x2="18" y2="11" stroke={color} strokeWidth="1.5" strokeLinecap="round" />
+    </Svg>
+  );
+}
+
+function IconFace({ size = 20, color = "#E8623A" }: { size?: number; color?: string }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Circle cx="12" cy="12" r="9" stroke={color} strokeWidth="1.8" />
+      <Circle cx="9" cy="10" r="1.2" fill={color} />
+      <Circle cx="15" cy="10" r="1.2" fill={color} />
+      <Path d="M9 15 Q12 17.5 15 15" stroke={color} strokeWidth="1.8" strokeLinecap="round" fill="none" />
+    </Svg>
+  );
+}
+
+function IconLight({ size = 20, color = "#E8623A" }: { size?: number; color?: string }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Circle cx="12" cy="12" r="4" stroke={color} strokeWidth="1.8" />
+      <Line x1="12" y1="2" x2="12" y2="5" stroke={color} strokeWidth="1.8" strokeLinecap="round" />
+      <Line x1="12" y1="19" x2="12" y2="22" stroke={color} strokeWidth="1.8" strokeLinecap="round" />
+      <Line x1="2" y1="12" x2="5" y2="12" stroke={color} strokeWidth="1.8" strokeLinecap="round" />
+      <Line x1="19" y1="12" x2="22" y2="12" stroke={color} strokeWidth="1.8" strokeLinecap="round" />
+      <Line x1="4.93" y1="4.93" x2="7.05" y2="7.05" stroke={color} strokeWidth="1.8" strokeLinecap="round" />
+      <Line x1="16.95" y1="16.95" x2="19.07" y2="19.07" stroke={color} strokeWidth="1.8" strokeLinecap="round" />
+      <Line x1="19.07" y1="4.93" x2="16.95" y2="7.05" stroke={color} strokeWidth="1.8" strokeLinecap="round" />
+      <Line x1="7.05" y1="16.95" x2="4.93" y2="19.07" stroke={color} strokeWidth="1.8" strokeLinecap="round" />
+    </Svg>
+  );
+}
+
+function IconLayers({ size = 20, color = "#E8623A" }: { size?: number; color?: string }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path d="M12 2 L22 8 L12 14 L2 8 Z" stroke={color} strokeWidth="1.8" strokeLinejoin="round" fill="none" />
+      <Path d="M2 12 L12 18 L22 12" stroke={color} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" fill="none" />
+      <Path d="M2 16 L12 22 L22 16" stroke={color} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" fill="none" />
+    </Svg>
+  );
+}
+
+function IconRefresh({ size = 20, color = "#E8623A" }: { size?: number; color?: string }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path d="M1 4v6h6" stroke={color} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" fill="none" />
+      <Path d="M3.51 15a9 9 0 1 0 .49-4.5" stroke={color} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" fill="none" />
+    </Svg>
+  );
+}
+
+const AI_STEPS: { icon: React.ReactNode; label: string }[] = [
+  { icon: <IconScan size={20} color={C.accent} />, label: "Detecting face & body landmarks" },
+  { icon: <IconRuler size={20} color={C.accent} />, label: "Analyzing pose angles & balance" },
+  { icon: <IconFace size={20} color={C.accent} />, label: "Refining facial expression" },
+  { icon: <IconLight size={20} color={C.accent} />, label: "Matching lighting & skin tone" },
+  { icon: <IconLayers size={20} color={C.accent} />, label: "Compositing final image" },
+  { icon: <IconRefresh size={20} color={C.accent} />, label: "Generating 4 variations" },
 ];
 
 function getTimestamp() {
@@ -625,7 +698,7 @@ export default function CameraScreen() {
         <View style={loadingStyles.bottomCard}>
           {/* 当前步骤（大字） */}
           <View style={loadingStyles.activeStepRow}>
-            <Text style={loadingStyles.activeStepIcon}>{AI_STEPS[activeStep].icon}</Text>
+            <View style={loadingStyles.activeStepIconWrap}>{AI_STEPS[activeStep].icon}</View>
             <Text style={loadingStyles.activeStepLabel}>{AI_STEPS[activeStep].label}</Text>
             <View style={loadingStyles.dotRow}>
               {[dot1Anim, dot2Anim, dot3Anim].map((anim, i) => (
@@ -964,7 +1037,7 @@ const loadingStyles = StyleSheet.create({
   },
   // 当前步骤大字行
   activeStepRow: { flexDirection: "row", alignItems: "center", gap: 10 },
-  activeStepIcon: { fontSize: 22 },
+  activeStepIconWrap: { width: 28, height: 28, justifyContent: "center", alignItems: "center" },
   activeStepLabel: { flex: 1, fontSize: 15, fontWeight: "700", color: C.white, letterSpacing: 0.2 },
   dotRow: { flexDirection: "row", gap: 5 },
   dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: C.accent },
