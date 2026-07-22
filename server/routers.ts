@@ -28,7 +28,7 @@ const VARIANTS: { prompt: string; quality: "low" | "medium" | "high" }[] = [
    Change the expression to calm and composed with a soft approachable look.`,
   },
   {
-    quality: "medium",
+    quality: "low",
     prompt: `Edit this photo into a professional editorial portrait.
    Keep the person's face and clothing exactly the same.
    Apply a shallow depth-of-field effect: blur the background with soft bokeh, keep the subject sharp.
