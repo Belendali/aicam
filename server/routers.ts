@@ -111,28 +111,49 @@ async function runGenerationTask(taskId: string, imageUri: string) {
 
     const originalImages = [{ b64Json, mimeType }];
 
-    // 逐张生成（避免并发超时），每完成一张就更新任务状态
-    for (let i = 0; i < VARIANTS.length; i++) {
-      try {
-        const result = await generateImage({
-          prompt: VARIANTS[i].prompt,
-          originalImages,
-          model: "MODEL_GPT_IMAGE_2",
-          quality: VARIANTS[i].quality,
-        });
+    // 逐张生成（避免并发超时），每张最多重试 3 次
+    const MAX_RETRIES = 3;
+    const RETRY_DELAY_MS = 2000;
 
-        if (result.url) {
-          const key = result.url.replace(/^\/manus-storage\//, "");
-          try {
-            const signedUrl = await storageGetSignedUrl(key);
-            task.images.push(signedUrl);
-          } catch {
-            task.images.push(result.url);
+    for (let i = 0; i < VARIANTS.length; i++) {
+      let success = false;
+      for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
+        try {
+          console.log(`[AI] variant ${i + 1} attempt ${attempt}/${MAX_RETRIES}...`);
+          const result = await generateImage({
+            prompt: VARIANTS[i].prompt,
+            originalImages,
+            model: "MODEL_GPT_IMAGE_2",
+            quality: VARIANTS[i].quality,
+          });
+
+          if (result.url) {
+            const key = result.url.replace(/^\/manus-storage\//, "");
+            try {
+              const signedUrl = await storageGetSignedUrl(key);
+              task.images.push(signedUrl);
+            } catch {
+              task.images.push(result.url);
+            }
+            console.log(`[AI] Generated ${task.images.length}/4 variants (variant ${i + 1} ok on attempt ${attempt})`);
+            success = true;
+            break;
           }
-          console.log(`[AI] Generated ${task.images.length}/4 variants`);
+        } catch (err) {
+          const errMsg = String(err);
+          // 内容审核拒绝（safety violation）不重试
+          if (errMsg.includes("safety") || errMsg.includes("rejected")) {
+            console.error(`[AI] variant ${i + 1} rejected by safety system, skipping`);
+            break;
+          }
+          console.error(`[AI] variant ${i + 1} attempt ${attempt} failed:`, errMsg.slice(0, 200));
+          if (attempt < MAX_RETRIES) {
+            await new Promise((r) => setTimeout(r, RETRY_DELAY_MS * attempt));
+          }
         }
-      } catch (err) {
-        console.error(`[AI] variant ${i + 1} failed:`, err);
+      }
+      if (!success) {
+        console.warn(`[AI] variant ${i + 1} failed after ${MAX_RETRIES} attempts, skipping`);
       }
     }
 
