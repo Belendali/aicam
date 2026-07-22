@@ -526,6 +526,8 @@ const styles = StyleSheet.create({
     gap: 44,
     paddingTop: 20,
     backgroundColor: "rgba(0,0,0,0.4)",
+    zIndex: 10,
+    elevation: 10,
   },
   sideBtn: { alignItems: "center", gap: 6 },
   sideBtnIcon: {
