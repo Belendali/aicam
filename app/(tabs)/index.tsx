@@ -23,6 +23,15 @@ import { saveToLibraryAsync as mlSaveToLibrary, usePermissions as mlUsePermissio
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { IconSymbol } from "@/components/ui/icon-symbol";
 import { trpc } from "@/lib/trpc";
+import {
+  Y2K_DIVIDER,
+  Y2K_LOADINGSPINNER,
+  Y2K_BUTTONCONFIRM,
+  Y2K_BGTEXTURE,
+  Y2K_PHOTOFRAME,
+  Y2K_BADGESAVED,
+  Y2K_PANELHEADER,
+} from "@/constants/y2k-assets";
 
 // ── Y2K 色彩常量 ──
 const Y2K = {
@@ -501,6 +510,15 @@ export default function CameraScreen() {
         {/* 半透明遮罩（底部渐变） */}
         <View style={styles.confirmGradient} />
 
+        {/* Y2K 相框叠层 */}
+        <View style={styles.confirmFrameWrap} pointerEvents="none">
+          <Image
+            source={Y2K_PHOTOFRAME}
+            style={styles.confirmFrameImg}
+            resizeMode="stretch"
+          />
+        </View>
+
         {/* 顶部提示 */}
         <View style={styles.confirmTopHint}>
           <Text style={styles.confirmTopHintText}>确认这张照片吗？</Text>
@@ -508,15 +526,29 @@ export default function CameraScreen() {
 
         {/* 底部操作区 */}
         <View style={[styles.confirmActions, { paddingBottom: Platform.OS === "web" ? 40 : 64 }]}>
+          {/* 分隔线装饰 */}
+          <Image
+            source={Y2K_DIVIDER}
+            style={styles.confirmDivider}
+            resizeMode="contain"
+          />
+
           {/* 重新拍摄 */}
           <TouchableOpacity onPress={handleRetake} style={styles.retakeOutlineBtn} activeOpacity={0.8}>
             <Text style={styles.retakeOutlineBtnText}>重新拍摄</Text>
           </TouchableOpacity>
 
-          {/* 确认并优化 */}
-          <TouchableOpacity onPress={handleConfirm} style={styles.confirmBtn} activeOpacity={0.85}>
-            <Text style={styles.confirmBtnIcon}>✦</Text>
-            <Text style={styles.confirmBtnText}>优化姿势和表情</Text>
+          {/* 确认并优化 — 使用 Y2K 按钮底图 */}
+          <TouchableOpacity onPress={handleConfirm} activeOpacity={0.85} style={styles.confirmBtnWrap}>
+            <Image
+              source={Y2K_BUTTONCONFIRM}
+              style={styles.confirmBtnBg}
+              resizeMode="stretch"
+            />
+            <View style={styles.confirmBtnContent}>
+              <Text style={styles.confirmBtnIcon}>✦</Text>
+              <Text style={styles.confirmBtnText}>优化姿势和表情</Text>
+            </View>
           </TouchableOpacity>
         </View>
       </View>
@@ -526,60 +558,101 @@ export default function CameraScreen() {
   // ── 生成 Loading 页 ──
   if (flowState === "generating") {
     return (
-      <View style={[styles.container, styles.centered, { backgroundColor: Y2K.cream }]}>
-        {/* 原始照片缩略图 */}
-        {capturedUri && (
-          <View style={styles.loadingThumbWrap}>
-            <Image source={{ uri: capturedUri }} style={styles.loadingThumb} resizeMode="cover" />
-            <View style={styles.loadingThumbOverlay} />
+      <View style={[styles.container, { backgroundColor: Y2K.cream }]}>
+        {/* 背景纹理 */}
+        <Image
+          source={Y2K_BGTEXTURE}
+          style={styles.bgTexture}
+          resizeMode="repeat"
+        />
+
+        {/* 顶部标题栏 */}
+        <View style={[styles.loadingTopBar, { paddingTop: Platform.OS === "web" ? 20 : 60 }]}>
+          <Image
+            source={Y2K_PANELHEADER}
+            style={styles.loadingHeaderBg}
+            resizeMode="cover"
+          />
+          <View style={styles.loadingHeaderOverlay}>
+            <Text style={styles.loadingHeaderTitle}>AI 正在优化中</Text>
           </View>
-        )}
-
-        {/* 旋转动画圆环 */}
-        <Animated.View style={[styles.spinnerWrap, { transform: [{ rotate: spinInterpolate }] }]}>
-          <View style={styles.spinnerRing} />
-        </Animated.View>
-
-        {/* 脉冲文字 */}
-        <Animated.View style={{ transform: [{ scale: pulseAnim }] }}>
-          <Text style={[styles.loadingTitle, { color: Y2K.deepBrown }]}>AI 正在优化中</Text>
-        </Animated.View>
-
-        <Text style={[styles.loadingSubtitle, { color: Y2K.warmGray }]}>
-          正在生成第 {generatingCount + 1} / 4 张...
-        </Text>
-
-        {/* 进度点 */}
-        <View style={styles.progressDots}>
-          {[0, 1, 2, 3].map((i) => (
-            <View
-              key={i}
-              style={[
-                styles.progressDot,
-                {
-                  backgroundColor:
-                    i < generatingCount
-                      ? Y2K.candyPink
-                      : i === generatingCount
-                      ? Y2K.lavender
-                      : Y2K.metalSilver,
-                  transform: [{ scale: i === generatingCount ? 1.3 : 1 }],
-                },
-              ]}
-            />
-          ))}
         </View>
 
-        {/* 已生成的图片预览（逐张出现） */}
-        {generatedImages.length > 0 && (
-          <View style={styles.loadingPreviewRow}>
-            {generatedImages.map((uri, i) => (
-              <Animated.View key={i} style={styles.loadingPreviewItem}>
-                <Image source={{ uri }} style={styles.loadingPreviewImg} resizeMode="cover" />
-              </Animated.View>
+        <View style={styles.loadingBody}>
+          {/* 原始照片缩略图（带 Y2K 相框） */}
+          {capturedUri && (
+            <View style={styles.loadingThumbWrap}>
+              <Image source={{ uri: capturedUri }} style={styles.loadingThumb} resizeMode="cover" />
+              <Image
+                source={Y2K_PHOTOFRAME}
+                style={styles.loadingThumbFrame}
+                resizeMode="stretch"
+              />
+            </View>
+          )}
+
+          {/* Y2K 旋转 Loading 图 */}
+          <Animated.View style={[styles.spinnerWrap, { transform: [{ rotate: spinInterpolate }] }]}>
+            <Image
+              source={Y2K_LOADINGSPINNER}
+              style={styles.spinnerImg}
+              resizeMode="contain"
+            />
+          </Animated.View>
+
+          {/* 脉冲文字 */}
+          <Animated.View style={{ transform: [{ scale: pulseAnim }], alignItems: "center" }}>
+            <Text style={[styles.loadingTitle, { color: Y2K.deepBrown }]}>AI 正在优化中</Text>
+            <Text style={[styles.loadingSubtitle, { color: Y2K.warmGray }]}>
+              正在生成第 {generatingCount + 1} / 4 张...
+            </Text>
+          </Animated.View>
+
+          {/* 进度点 */}
+          <View style={styles.progressDots}>
+            {[0, 1, 2, 3].map((i) => (
+              <View
+                key={i}
+                style={[
+                  styles.progressDot,
+                  {
+                    backgroundColor:
+                      i < generatingCount
+                        ? Y2K.candyPink
+                        : i === generatingCount
+                        ? Y2K.lavender
+                        : Y2K.metalSilver,
+                    transform: [{ scale: i === generatingCount ? 1.3 : 1 }],
+                  },
+                ]}
+              />
             ))}
           </View>
-        )}
+
+          {/* 分隔线装饰 */}
+          <Image
+            source={Y2K_DIVIDER}
+            style={styles.loadingDivider}
+            resizeMode="contain"
+          />
+
+          {/* 已生成的图片预览（逐张出现） */}
+          {generatedImages.length > 0 && (
+            <View style={styles.loadingPreviewRow}>
+              {generatedImages.map((uri, i) => (
+                <Animated.View key={i} style={styles.loadingPreviewItem}>
+                  <Image source={{ uri }} style={styles.loadingPreviewImg} resizeMode="cover" />
+                  {/* AI OPTIMIZED 徽章 */}
+                  <Image
+                    source={Y2K_BADGESAVED}
+                    style={styles.loadingPreviewBadge}
+                    resizeMode="contain"
+                  />
+                </Animated.View>
+              ))}
+            </View>
+          )}
+        </View>
       </View>
     );
   }
@@ -588,27 +661,54 @@ export default function CameraScreen() {
   if (flowState === "results" && capturedUri) {
     return (
       <View style={[styles.container, { backgroundColor: Y2K.cream }]}>
-        {/* 顶部导航 */}
-        <View style={[styles.resultTopBar, { paddingTop: Platform.OS === "web" ? 20 : 56 }]}>
-          <TouchableOpacity onPress={handleRetake} style={styles.backBtn}>
-            <IconSymbol name="arrow.left" size={16} color={Y2K.deepBrown} />
-          </TouchableOpacity>
-          <Text style={[styles.resultTitle, { color: Y2K.deepBrown }]}>AI 优化结果</Text>
-          <View style={{ width: 36 }} />
+        {/* 背景纹理 */}
+        <Image
+          source={Y2K_BGTEXTURE}
+          style={styles.bgTexture}
+          resizeMode="repeat"
+        />
+
+        {/* 顶部标题栏（Y2K 横幅） */}
+        <View style={[styles.resultTopBarWrap, { paddingTop: Platform.OS === "web" ? 0 : 44 }]}>
+          <Image
+            source={Y2K_PANELHEADER}
+            style={styles.resultTopBannerBg}
+            resizeMode="cover"
+          />
+          <View style={styles.resultTopBarContent}>
+            <TouchableOpacity onPress={handleRetake} style={styles.backBtn}>
+              <IconSymbol name="arrow.left" size={16} color={Y2K.deepBrown} />
+            </TouchableOpacity>
+            <Text style={[styles.resultTitle, { color: Y2K.deepBrown }]}>AI 优化结果</Text>
+            <View style={{ width: 36 }} />
+          </View>
         </View>
 
         <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.resultScroll}>
-          {/* 原始照片 */}
+          {/* 原始照片（带 Y2K 相框） */}
           <View style={styles.sectionHeader}>
             <View style={[styles.sectionDot, { backgroundColor: Y2K.metalSilver }]} />
             <Text style={[styles.sectionLabel, { color: Y2K.warmGray }]}>原始照片</Text>
           </View>
           <View style={styles.originalImageWrap}>
             <Image source={{ uri: capturedUri }} style={styles.originalImage} resizeMode="cover" />
+            {/* Y2K 相框叠层 */}
+            <Image
+              source={Y2K_PHOTOFRAME}
+              style={styles.originalFrameOverlay}
+              resizeMode="stretch"
+            />
             <View style={styles.timestampBadge}>
               <Text style={styles.timestampText}>{timestamp}</Text>
             </View>
           </View>
+
+          {/* Y2K 分隔线 */}
+          <Image
+            source={Y2K_DIVIDER}
+            style={styles.resultDivider}
+            resizeMode="contain"
+          />
 
           {/* AI 生成区域标题 */}
           <View style={styles.aiSectionHeader}>
@@ -646,11 +746,18 @@ export default function CameraScreen() {
 
           {/* 底部操作 */}
           <View style={styles.resultActions}>
-            {/* 全部保存到 iOS 系统相册 */}
+            {/* 全部保存到 iOS 系统相册 — Y2K 按钮 */}
             {generatedImages.length > 0 && (
-              <TouchableOpacity style={styles.saveAllBtn} onPress={handleSaveAll} activeOpacity={0.85}>
-                <Text style={styles.saveAllBtnIcon}>↓</Text>
-                <Text style={styles.saveAllBtnText}>全部保存到相册</Text>
+              <TouchableOpacity onPress={handleSaveAll} activeOpacity={0.85} style={styles.saveAllBtnWrap}>
+                <Image
+                  source={Y2K_BUTTONCONFIRM}
+                  style={styles.saveAllBtnBg}
+                  resizeMode="stretch"
+                />
+                <View style={styles.saveAllBtnContent}>
+                  <Text style={styles.saveAllBtnIcon}>↓</Text>
+                  <Text style={styles.saveAllBtnText}>全部保存到相册</Text>
+                </View>
               </TouchableOpacity>
             )}
 
@@ -773,6 +880,12 @@ const styles = StyleSheet.create({
   },
   permissionBtnText: { color: Y2K.white, fontSize: 16, fontWeight: "700" },
 
+  // ── 背景纹理 ──
+  bgTexture: {
+    ...StyleSheet.absoluteFillObject,
+    width: "100%", height: "100%", opacity: 0.25,
+  },
+
   // ── 照片确认页 ──
   confirmGradient: {
     position: "absolute", bottom: 0, left: 0, right: 0, height: 280,
@@ -790,55 +903,73 @@ const styles = StyleSheet.create({
   },
   confirmActions: {
     position: "absolute", bottom: 0, left: 0, right: 0,
-    paddingHorizontal: 24, paddingTop: 24, gap: 14,
+    paddingHorizontal: 24, paddingTop: 8, gap: 12,
     alignItems: "center",
   },
+  confirmDivider: { width: "100%", height: 32, opacity: 0.8 },
   retakeOutlineBtn: {
     width: "100%", paddingVertical: 15, borderRadius: 50,
     borderWidth: 1.5, borderColor: "rgba(255,255,255,0.6)",
     alignItems: "center",
   },
   retakeOutlineBtnText: { color: Y2K.white, fontSize: 16, fontWeight: "600" },
-  confirmBtn: {
-    width: "100%", paddingVertical: 16, borderRadius: 50,
-    backgroundColor: Y2K.candyPink,
-    flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8,
-    shadowColor: Y2K.candyPink, shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.4, shadowRadius: 12,
-    elevation: 8,
-  },
-  confirmBtnIcon: { color: Y2K.white, fontSize: 14 },
-  confirmBtnText: { color: Y2K.white, fontSize: 17, fontWeight: "700", letterSpacing: 0.3 },
+  // Y2K 按钮（用素材底图）
+  confirmBtnWrap: { width: "100%", height: 58, justifyContent: "center", alignItems: "center" },
+  confirmBtnBg: { position: "absolute", width: "100%", height: "100%", borderRadius: 29, overflow: "hidden" },
+  confirmBtnContent: { flexDirection: "row", alignItems: "center", gap: 8, zIndex: 1 },
+  confirmBtnIcon: { color: Y2K.white, fontSize: 14, textShadowColor: "rgba(0,0,0,0.3)", textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 2 },
+  confirmBtnText: { color: Y2K.white, fontSize: 17, fontWeight: "800", letterSpacing: 0.3, textShadowColor: "rgba(0,0,0,0.3)", textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 2 },
+  // Y2K 相框（确认页）
+  confirmFrameWrap: { ...StyleSheet.absoluteFillObject, zIndex: 1 },
+  confirmFrameImg: { width: "100%", height: "100%" },
 
   // ── Loading 页 ──
+  loadingTopBar: { position: "relative", height: 80, overflow: "hidden" },
+  loadingHeaderBg: { position: "absolute", width: "100%", height: "100%" },
+  loadingHeaderOverlay: {
+    position: "absolute", top: 0, left: 0, right: 0, bottom: 0,
+    justifyContent: "center", paddingHorizontal: 20,
+    backgroundColor: "rgba(245,240,232,0.5)",
+  },
+  loadingHeaderTitle: { fontSize: 18, fontWeight: "800", color: Y2K.deepBrown, letterSpacing: 0.5 },
+  loadingBody: {
+    flex: 1, justifyContent: "center", alignItems: "center",
+    gap: 12, paddingHorizontal: 32,
+  },
   loadingThumbWrap: {
-    width: 100, height: 100, borderRadius: 16, overflow: "hidden",
-    borderWidth: 2, borderColor: Y2K.metalSilver, marginBottom: 8,
+    width: 110, height: 110, borderRadius: 16, overflow: "hidden",
+    borderWidth: 2, borderColor: Y2K.metalSilver, position: "relative",
   },
   loadingThumb: { width: "100%", height: "100%" },
-  loadingThumbOverlay: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: "rgba(245,240,232,0.3)",
+  loadingThumbFrame: {
+    position: "absolute", top: -4, left: -4, right: -4, bottom: -4,
+    width: "108%", height: "108%",
   },
   spinnerWrap: {
-    width: 64, height: 64, justifyContent: "center", alignItems: "center", marginBottom: 4,
+    width: 80, height: 80, justifyContent: "center", alignItems: "center",
   },
+  spinnerImg: { width: 72, height: 72 },
   spinnerRing: {
     width: 56, height: 56, borderRadius: 28,
     borderWidth: 3, borderColor: Y2K.candyPink,
     borderTopColor: "transparent",
   },
-  loadingTitle: { fontSize: 20, fontWeight: "700", letterSpacing: 0.5, marginBottom: 4 },
-  loadingSubtitle: { fontSize: 14, letterSpacing: 0.3, marginBottom: 20 },
-  progressDots: { flexDirection: "row", gap: 10, marginBottom: 24 },
+  loadingTitle: { fontSize: 20, fontWeight: "700", letterSpacing: 0.5, marginBottom: 2 },
+  loadingSubtitle: { fontSize: 14, letterSpacing: 0.3 },
+  progressDots: { flexDirection: "row", gap: 10 },
   progressDot: { width: 10, height: 10, borderRadius: 5 },
+  loadingDivider: { width: "100%", height: 30, opacity: 0.7 },
   loadingPreviewRow: {
     flexDirection: "row", gap: 10, paddingHorizontal: 16, flexWrap: "wrap", justifyContent: "center",
   },
   loadingPreviewItem: {
     width: 72, height: 72, borderRadius: 10, overflow: "hidden",
-    borderWidth: 1.5, borderColor: Y2K.metalSilver,
+    borderWidth: 1.5, borderColor: Y2K.metalSilver, position: "relative",
   },
   loadingPreviewImg: { width: "100%", height: "100%" },
+  loadingPreviewBadge: {
+    position: "absolute", bottom: -6, right: -6, width: 32, height: 32,
+  },
 
   // ── 相机 HUD 顶部 ──
   hudTop: {
@@ -928,6 +1059,14 @@ const styles = StyleSheet.create({
   guideTextWrap: { position: "absolute", bottom: 160, left: 0, right: 0, alignItems: "center", zIndex: 3 },
 
   // ── 结果页 ──
+  resultTopBarWrap: { position: "relative", height: 88, overflow: "hidden" },
+  resultTopBannerBg: { position: "absolute", width: "100%", height: "100%" },
+  resultTopBarContent: {
+    position: "absolute", bottom: 0, left: 0, right: 0,
+    flexDirection: "row", justifyContent: "space-between", alignItems: "center",
+    paddingHorizontal: 16, paddingBottom: 12,
+    backgroundColor: "rgba(245,240,232,0.5)",
+  },
   resultTopBar: {
     flexDirection: "row", justifyContent: "space-between", alignItems: "center",
     paddingHorizontal: 16, paddingBottom: 12, backgroundColor: Y2K.cream,
@@ -948,6 +1087,11 @@ const styles = StyleSheet.create({
     overflow: "hidden", backgroundColor: Y2K.warmBeige, position: "relative",
   },
   originalImage: { width: "100%", height: SCREEN_WIDTH * 0.9 * 1.25 },
+  originalFrameOverlay: {
+    position: "absolute", top: 0, left: 0, right: 0, bottom: 0,
+    width: "100%", height: "100%", opacity: 0.7,
+  },
+  resultDivider: { width: "100%", height: 36, marginVertical: -4 },
   timestampBadge: {
     position: "absolute", bottom: 12, right: 14,
     backgroundColor: "rgba(0,0,0,0.45)", paddingHorizontal: 8, paddingVertical: 3, borderRadius: 4,
@@ -990,6 +1134,10 @@ const styles = StyleSheet.create({
   placeholderText: { color: Y2K.warmGray, fontSize: 12 },
 
   resultActions: { gap: 12, marginTop: 8, alignItems: "center" },
+  // Y2K 保存全部按钮（用素材底图）
+  saveAllBtnWrap: { width: "100%", height: 58, justifyContent: "center", alignItems: "center" },
+  saveAllBtnBg: { position: "absolute", width: "100%", height: "100%", borderRadius: 29 },
+  saveAllBtnContent: { flexDirection: "row", alignItems: "center", gap: 8, zIndex: 1 },
   saveAllBtn: {
     width: "100%", paddingVertical: 15, borderRadius: 50,
     backgroundColor: Y2K.candyPink,

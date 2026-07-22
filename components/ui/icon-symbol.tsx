@@ -36,6 +36,9 @@ const MAPPING = {
   "paintbrush.fill": "brush",
   "figure.stand": "accessibility",
   "arrow.clockwise": "refresh",
+  "swatchpalette.fill": "palette",
+  "star.fill": "star",
+  "grid.circle.fill": "grid-view",
 } as IconMapping;
 
 /**

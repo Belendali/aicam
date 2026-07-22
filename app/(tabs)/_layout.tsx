@@ -47,6 +47,13 @@ export default function TabLayout() {
           tabBarIcon: ({ color }) => <IconSymbol size={26} name="photo.on.rectangle" color={color} />,
         }}
       />
+      <Tabs.Screen
+        name="assets"
+        options={{
+          title: "素材",
+          tabBarIcon: ({ color }) => <IconSymbol size={26} name="swatchpalette.fill" color={color} />,
+        }}
+      />
     </Tabs>
   );
 }
