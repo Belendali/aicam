@@ -28,14 +28,13 @@ const VARIANTS: { prompt: string; quality: "low" | "medium" | "high" }[] = [
    Change the expression to calm and composed with a soft approachable look.`,
   },
   {
-    quality: "high",
-    prompt: `Edit this photo with a professional portrait photography aesthetic.
-   Keep the person's face, clothing, and identity exactly the same — do not alter facial features.
-   Reframe the composition slightly: position the subject off-center using the rule of thirds, with a subtle 3/4 body angle toward camera.
-   Apply a shallow depth-of-field effect: softly blur the background with natural bokeh while keeping the subject in sharp focus.
-   Adjust the lighting to a cinematic quality — soft directional side light or gentle rim light that sculpts the face and adds dimension.
-   Refine the person's posture to be elongated and poised: chin slightly lifted, shoulders relaxed but defined, gaze confident and directed.
-   The overall mood should feel like an editorial fashion or commercial portrait — polished, high-end, magazine-quality.`,
+    quality: "medium",
+    prompt: `Edit this photo into a professional editorial portrait.
+   Keep the person's face and clothing exactly the same.
+   Apply a shallow depth-of-field effect: blur the background with soft bokeh, keep the subject sharp.
+   Add cinematic side lighting that sculpts the face with subtle shadows and a gentle rim light on the shoulder.
+   Adjust posture: chin slightly lifted, shoulders back, body at a slight 3/4 angle to camera.
+   The result should look like a high-end fashion magazine cover shot.`,
   },
 ];
 
