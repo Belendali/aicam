@@ -7,23 +7,36 @@ import { publicProcedure, router } from "./_core/trpc";
 import { generateImage } from "./_core/imageGeneration";
 import { storageGetSignedUrl } from "./storage";
 
-// 4 种姿势+表情优化 prompt，每张都强调保留背景/服装/人物本身不变
-const VARIANT_PROMPTS = [
-  `Edit this photo: keep the background, clothing, hair, and face features exactly the same. 
-   Only improve the person's pose to be confident and photogenic: stand tall, shoulders back, weight balanced, arms relaxed at sides. 
+// 4 种变体配置：前 3 张快速生成，第 4 张高质量专业人像
+const VARIANTS: { prompt: string; quality: "low" | "medium" | "high" }[] = [
+  {
+    quality: "low",
+    prompt: `Edit this photo: keep the background, clothing, hair, and face features exactly the same.
+   Only improve the person's pose to be confident and photogenic: stand tall, shoulders back, weight balanced, arms relaxed at sides.
    Change the expression to a natural, warm smile with relaxed eyes.`,
-
-  `Edit this photo: keep the background, clothing, hair, and face features exactly the same. 
-   Only improve the person's pose to be relaxed and casual: one hand lightly in pocket, slight weight shift to one side, natural candid stance. 
+  },
+  {
+    quality: "low",
+    prompt: `Edit this photo: keep the background, clothing, hair, and face features exactly the same.
+   Only improve the person's pose to be relaxed and casual: one hand lightly in pocket, slight weight shift to one side, natural candid stance.
    Change the expression to a genuine subtle smile, eyes bright and engaged.`,
-
-  `Edit this photo: keep the background, clothing, hair, and face features exactly the same. 
-   Only improve the person's pose to be dynamic: slight 3/4 body turn toward camera, chin slightly down, upright and confident posture. 
+  },
+  {
+    quality: "low",
+    prompt: `Edit this photo: keep the background, clothing, hair, and face features exactly the same.
+   Only improve the person's pose to be dynamic: slight 3/4 body turn toward camera, chin slightly down, upright and confident posture.
    Change the expression to calm and composed with a soft approachable look.`,
-
-  `Edit this photo: keep the background, clothing, hair, and face features exactly the same. 
-   Only improve the person's pose to be photogenic: arms slightly away from body, posture elongated, head tilted very slightly. 
-   Change the expression to a bright joyful smile with happy eyes.`,
+  },
+  {
+    quality: "high",
+    prompt: `Edit this photo with a professional portrait photography aesthetic.
+   Keep the person's face, clothing, and identity exactly the same — do not alter facial features.
+   Reframe the composition slightly: position the subject off-center using the rule of thirds, with a subtle 3/4 body angle toward camera.
+   Apply a shallow depth-of-field effect: softly blur the background with natural bokeh while keeping the subject in sharp focus.
+   Adjust the lighting to a cinematic quality — soft directional side light or gentle rim light that sculpts the face and adds dimension.
+   Refine the person's posture to be elongated and poised: chin slightly lifted, shoulders relaxed but defined, gaze confident and directed.
+   The overall mood should feel like an editorial fashion or commercial portrait — polished, high-end, magazine-quality.`,
+  },
 ];
 
 // 内存中的任务状态存储（Demo 用，生产环境应用数据库）
@@ -100,13 +113,13 @@ async function runGenerationTask(taskId: string, imageUri: string) {
     const originalImages = [{ b64Json, mimeType }];
 
     // 逐张生成（避免并发超时），每完成一张就更新任务状态
-    for (let i = 0; i < VARIANT_PROMPTS.length; i++) {
+    for (let i = 0; i < VARIANTS.length; i++) {
       try {
         const result = await generateImage({
-          prompt: VARIANT_PROMPTS[i],
+          prompt: VARIANTS[i].prompt,
           originalImages,
           model: "MODEL_GPT_IMAGE_2",
-          quality: "medium",
+          quality: VARIANTS[i].quality,
         });
 
         if (result.url) {
@@ -190,8 +203,8 @@ export const appRouter = router({
         const { b64Json, mimeType } = await convertToPngBase64(input.imageUri);
         const originalImages = [{ b64Json, mimeType }];
         const results = await Promise.allSettled(
-          VARIANT_PROMPTS.map((prompt) =>
-            generateImage({ prompt, originalImages, model: "MODEL_GPT_IMAGE_2", quality: "medium" })
+          VARIANTS.map((v) =>
+            generateImage({ prompt: v.prompt, originalImages, model: "MODEL_GPT_IMAGE_2", quality: v.quality })
           )
         );
         const generatedImages: string[] = [];
