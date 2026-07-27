@@ -5,6 +5,7 @@ import { getSessionCookieOptions } from "./_core/cookies";
 import { systemRouter } from "./_core/systemRouter";
 import { publicProcedure, router } from "./_core/trpc";
 import { generateImage } from "./_core/imageGeneration";
+import { invokeLLM } from "./_core/llm";
 import { storageGetSignedUrl } from "./storage";
 
 // 4 种变体配置：前 3 张快速生成，第 4 张高质量专业人像
@@ -38,6 +39,76 @@ const VARIANTS: { prompt: string; quality: "low" | "medium" | "high" }[] = [
    The result should feel like a candid moment from a slice-of-life film — beautiful but grounded, emotional but effortless.`,
   },
 ];
+
+// 多人场景专属 prompt 集
+const GROUP_VARIANTS: { prompt: string; quality: "low" | "medium" | "high" }[] = [
+  {
+    quality: "low",
+    prompt: `Edit this group photo: keep the background, clothing, hair, and face features of all people exactly the same.
+   Improve everyone's posture to look more natural and confident: each person should stand tall with relaxed shoulders, avoid stiff arms, and distribute weight naturally. Ensure no one is blocking another person's face.
+   Improve everyone's expressions to genuine, warm smiles — eyes relaxed and bright. The group should look cohesive, happy, and photogenic together.`,
+  },
+  {
+    quality: "low",
+    prompt: `Edit this group photo: keep the background, clothing, hair, and face features of all people exactly the same.
+   Give the group a lively, energetic feel: vary the poses slightly so not everyone stands identically — some can lean in, angle slightly, or have a hand on a friend's shoulder. The arrangement should feel spontaneous and fun.
+   Expressions should be bright and playful — genuine laughter or big smiles, eyes full of energy. The overall vibe should feel like a real fun moment captured.`,
+  },
+  {
+    quality: "low",
+    prompt: `Edit this group photo: keep the background, clothing, hair, and face features of all people exactly the same.
+   Arrange the group in a more composed, elegant formation: slight staggering of heights or positions for visual depth, everyone angled slightly toward the center. Postures should be upright and poised.
+   Expressions should be calm and confident — soft natural smiles, relaxed faces. The result should feel like a polished group portrait, elegant and effortlessly stylish.`,
+  },
+  {
+    quality: "low",
+    prompt: `Edit this group photo into a cinematic lifestyle portrait — keep the original background and setting exactly as-is.
+   Enhance the scene with these changes only:
+   - Lighting: soften and warm the existing light, add a gentle golden-hour glow that wraps around all subjects naturally.
+   - Color grade: apply a warm, slightly faded film look — lifted shadows, soft warm highlights, gentle desaturation in midtones. Think travel magazine editorial or VSCO film aesthetic.
+   - Posture: relax everyone's poses — shoulders soft, natural expressions or gentle smiles. The mood should feel warm, connected, and real.
+   - Keep all clothing, hair, faces, and background identical. Only enhance the light, mood, and color.
+   The result should feel like a beautiful candid moment — warm, genuine, and full of life.`,
+  },
+];
+
+/**
+ * 使用 LLM 视觉能力检测照片中的人数
+ * 返回 "single" 或 "group"
+ */
+async function detectPersonCount(b64Json: string): Promise<"single" | "group"> {
+  try {
+    const result = await invokeLLM({
+      model: "claude-3-5-haiku",
+      maxTokens: 50,
+      messages: [
+        {
+          role: "user",
+          content: [
+            {
+              type: "image_url",
+              image_url: {
+                url: `data:image/png;base64,${b64Json}`,
+                detail: "low",
+              },
+            },
+            {
+              type: "text",
+              text: 'Count the number of people in this photo. Reply with ONLY one word: "single" if there is exactly 1 person, or "group" if there are 2 or more people.',
+            },
+          ],
+        },
+      ],
+    });
+    const answer = (result.choices[0]?.message?.content as string ?? "").toLowerCase().trim();
+    const isGroup = answer.includes("group") || answer.includes("2") || answer.includes("multiple");
+    console.log(`[AI] Person count detection: "${answer}" → ${isGroup ? "group" : "single"}`);
+    return isGroup ? "group" : "single";
+  } catch (err) {
+    console.warn("[AI] Person count detection failed, defaulting to single:", err);
+    return "single";
+  }
+}
 
 // 内存中的任务状态存储（Demo 用，生产环境应用数据库）
 type TaskStatus = "pending" | "processing" | "done" | "error";
@@ -112,6 +183,12 @@ async function runGenerationTask(taskId: string, imageUri: string) {
 
     const originalImages = [{ b64Json, mimeType }];
 
+    // 检测人数，动态选择 prompt 集
+    console.log("[AI] Detecting person count...");
+    const personType = await detectPersonCount(b64Json);
+    const selectedVariants = personType === "group" ? GROUP_VARIANTS : VARIANTS;
+    console.log(`[AI] Using ${personType === "group" ? "GROUP" : "SINGLE"} prompts`);
+
     // 逐张生成（避免并发超时），每张最多重试 3 次
     const MAX_RETRIES = 3;
     const RETRY_DELAY_MS = 2000;
@@ -122,10 +199,10 @@ async function runGenerationTask(taskId: string, imageUri: string) {
         try {
           console.log(`[AI] variant ${i + 1} attempt ${attempt}/${MAX_RETRIES}...`);
           const result = await generateImage({
-            prompt: VARIANTS[i].prompt,
+            prompt: selectedVariants[i].prompt,
             originalImages,
             model: "MODEL_GPT_IMAGE_2",
-            quality: VARIANTS[i].quality,
+            quality: selectedVariants[i].quality,
           });
 
           if (result.url) {
