@@ -145,3 +145,12 @@ export async function getRecordById(recordId: number) {
   const rows = await db.select().from(generationRecords).where(eq(generationRecords.id, recordId)).limit(1);
   return rows[0];
 }
+
+export async function deleteUserAndRecords(userId: number): Promise<void> {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  // Delete all generation records first
+  await db.delete(generationRecords).where(eq(generationRecords.userId, userId));
+  // Delete the user
+  await db.delete(users).where(eq(users.id, userId));
+}

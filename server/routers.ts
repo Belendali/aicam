@@ -13,6 +13,7 @@ import {
   markRecordComplete,
   getRecordsByUserId,
   deleteRecord,
+  deleteUserAndRecords,
 } from "./db";
 
 // 4 种变体配置：前 3 张快速生成，第 4 张高质量专业人像
@@ -278,6 +279,17 @@ export const appRouter = router({
   auth: router({
     me: publicProcedure.query((opts) => opts.ctx.user),
     logout: publicProcedure.mutation(({ ctx }) => {
+      const cookieOptions = getSessionCookieOptions(ctx.req);
+      ctx.res.clearCookie(COOKIE_NAME, { ...cookieOptions, maxAge: -1 });
+      return { success: true } as const;
+    }),
+  }),
+
+  account: router({
+    delete: publicProcedure.mutation(async ({ ctx }) => {
+      if (!ctx.user) throw new Error("Not authenticated");
+      await deleteUserAndRecords(ctx.user.id);
+      // Also clear the session cookie
       const cookieOptions = getSessionCookieOptions(ctx.req);
       ctx.res.clearCookie(COOKIE_NAME, { ...cookieOptions, maxAge: -1 });
       return { success: true } as const;

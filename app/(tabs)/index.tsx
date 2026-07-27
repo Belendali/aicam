@@ -28,6 +28,9 @@ import { useFlowPhase } from "@/lib/flow-context";
 import { BlurView } from "expo-blur";
 import Svg, { Circle, Rect, Line, Path, Polyline, G } from "react-native-svg";
 import GalleryScreen, { type HistoryRecord, HISTORY_STORAGE_KEY } from "./gallery";
+import { useAuth } from "@/hooks/use-auth";
+import { startOAuthLogin } from "@/constants/oauth";
+import * as Notifications from "expo-notifications";
 
 // ── 复古工业风色盘 ──
 const C = {
@@ -239,13 +242,29 @@ function ImageViewer({
   const [promptMode, setPromptMode] = useState<"refine" | "similar">("refine");
   const [isRefining, setIsRefining] = useState(false);
   const [promptOpen, setPromptOpen] = useState(false);
+  // Undo: 保存每张图的上一个版本
+  const [undoStack, setUndoStack] = useState<Record<number, string>>({});
+  // Prompt 历史：最近 5 条
+  const [promptHistory, setPromptHistory] = useState<string[]>([]);
+  const [showHistory, setShowHistory] = useState(false);
 
   const refineMutation = trpc.refine.single.useMutation({
     onSuccess: (data: { url: string }) => {
+      // 将旧图存入 undo 栈
+      setUndoStack((prev) => ({ ...prev, [currentIndex]: images[currentIndex] }));
       onRefined(data.url, currentIndex);
       setIsRefining(false);
+      // 将 prompt 存入历史
+      const trimmed = promptText.trim();
+      if (trimmed) {
+        setPromptHistory((prev) => {
+          const filtered = prev.filter((p) => p !== trimmed);
+          return [trimmed, ...filtered].slice(0, 5);
+        });
+      }
       setPromptText("");
       setPromptOpen(false);
+      setShowHistory(false);
     },
     onError: () => {
       setIsRefining(false);
@@ -338,27 +357,72 @@ function ImageViewer({
 
         {/* Prompt 输入框 */}
         {promptOpen && (
-          <View style={viewerStyles.promptRow}>
-            <TextInput
-              style={viewerStyles.promptInput}
-              placeholder={promptMode === "refine" ? "e.g. make the smile more natural…" : "e.g. more dramatic lighting…"}
-              placeholderTextColor={C.textMuted}
-              value={promptText}
-              onChangeText={setPromptText}
-              multiline={false}
-              returnKeyType="done"
-              onSubmitEditing={handleRefine}
-              editable={!isRefining}
-            />
-            <TouchableOpacity
-              style={[viewerStyles.promptSendBtn, (!promptText.trim() || isRefining) && { opacity: 0.4 }]}
-              onPress={handleRefine}
-              disabled={!promptText.trim() || isRefining}
-              activeOpacity={0.8}
-            >
-              <Text style={viewerStyles.promptSendText}>→</Text>
-            </TouchableOpacity>
+          <View style={{ gap: 8 }}>
+            {/* Prompt 历史 chips */}
+            {promptHistory.length > 0 && showHistory && (
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }}>
+                <View style={{ flexDirection: "row", gap: 6, paddingHorizontal: 4 }}>
+                  {promptHistory.map((h, i) => (
+                    <TouchableOpacity
+                      key={i}
+                      onPress={() => { setPromptText(h); setShowHistory(false); }}
+                      style={viewerStyles.historyChip}
+                      activeOpacity={0.8}
+                    >
+                      <Text style={viewerStyles.historyChipText} numberOfLines={1}>{h}</Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              </ScrollView>
+            )}
+            <View style={viewerStyles.promptRow}>
+              {/* 历史按钮 */}
+              {promptHistory.length > 0 && (
+                <TouchableOpacity
+                  onPress={() => setShowHistory((v) => !v)}
+                  style={[viewerStyles.historyToggleBtn, showHistory && { backgroundColor: "rgba(255,255,255,0.25)" }]}
+                  activeOpacity={0.8}
+                >
+                  <Text style={viewerStyles.historyToggleBtnText}>⏱</Text>
+                </TouchableOpacity>
+              )}
+              <TextInput
+                style={viewerStyles.promptInput}
+                placeholder={promptMode === "refine" ? "e.g. make the smile more natural…" : "e.g. more dramatic lighting…"}
+                placeholderTextColor={C.textMuted}
+                value={promptText}
+                onChangeText={setPromptText}
+                multiline={false}
+                returnKeyType="done"
+                onSubmitEditing={handleRefine}
+                editable={!isRefining}
+              />
+              <TouchableOpacity
+                style={[viewerStyles.promptSendBtn, (!promptText.trim() || isRefining) && { opacity: 0.4 }]}
+                onPress={handleRefine}
+                disabled={!promptText.trim() || isRefining}
+                activeOpacity={0.8}
+              >
+                {isRefining ? <ActivityIndicator size="small" color={C.white} /> : <Text style={viewerStyles.promptSendText}>→</Text>}
+              </TouchableOpacity>
+            </View>
           </View>
+        )}
+
+        {/* Undo 按钮：有可撤销时显示 */}
+        {undoStack[currentIndex] && (
+          <TouchableOpacity
+            onPress={() => {
+              const prev = undoStack[currentIndex];
+              onRefined(prev, currentIndex);
+              setUndoStack((s) => { const n = { ...s }; delete n[currentIndex]; return n; });
+              if (Platform.OS !== "web") Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+            }}
+            style={viewerStyles.undoBtn}
+            activeOpacity={0.8}
+          >
+            <Text style={viewerStyles.undoBtnText}>↩ Undo</Text>
+          </TouchableOpacity>
         )}
       </View>
     </Animated.View>
@@ -384,6 +448,12 @@ const viewerStyles = StyleSheet.create({
   promptSendText: { fontSize: 16, color: C.white, fontWeight: "700" },
   refiningOverlay: { ...StyleSheet.absoluteFillObject, zIndex: 10, justifyContent: "center", alignItems: "center", backgroundColor: "rgba(0,0,0,0.55)", gap: 12 },
   refiningText: { color: C.textLight, fontSize: 15, fontWeight: "600" },
+  undoBtn: { alignSelf: "center", paddingHorizontal: 20, paddingVertical: 8, borderRadius: 20, backgroundColor: "rgba(255,255,255,0.15)", borderWidth: 1, borderColor: "rgba(255,255,255,0.25)" },
+  undoBtnText: { fontSize: 13, color: C.white, fontWeight: "600" },
+  historyChip: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 16, backgroundColor: "rgba(255,255,255,0.15)", borderWidth: 1, borderColor: "rgba(255,255,255,0.2)", maxWidth: 160 },
+  historyChipText: { fontSize: 12, color: C.white, fontWeight: "500" },
+  historyToggleBtn: { width: 36, height: 36, borderRadius: 18, backgroundColor: "rgba(255,255,255,0.12)", justifyContent: "center", alignItems: "center" },
+  historyToggleBtnText: { fontSize: 16 },
 });
 
 // ── 单张生成图卡片 ──
@@ -424,7 +494,22 @@ export default function CameraScreen() {
   const [isCameraActive, setIsCameraActive] = useState(true);
   const [timestamp] = useState(getTimestamp());
   const { setFlowPhase, setBackgroundTask, updateBackgroundTaskProgress, isGeneratingInBackground } = useFlowPhase();
+  const { user, isAuthenticated } = useAuth();
   const [galleryVisible, setGalleryVisible] = useState(false);
+
+  // 请求通知权限（首次进入相机页时）
+  useEffect(() => {
+    if (Platform.OS === "web") return;
+    Notifications.requestPermissionsAsync().catch(() => {});
+    // 设置 Android 通知渠道
+    if (Platform.OS === "android") {
+      Notifications.setNotificationChannelAsync("aicam", {
+        name: "AICam",
+        importance: Notifications.AndroidImportance.HIGH,
+        vibrationPattern: [0, 250, 250, 250],
+      }).catch(() => {});
+    }
+  }, []);
 
   type FlowState = "camera" | "confirm" | "generating" | "results";
   const [flowState, setFlowStateLocal] = useState<FlowState>("camera");
@@ -566,8 +651,20 @@ export default function CameraScreen() {
       if (!isBackground && flowState !== "results") setFlowState("results");
       setTaskId(null);
       if (Platform.OS !== "web") Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      // 后台模式：清除后台任务
-      if (isBackground) setBackgroundTask(null);
+      // 后台模式：清除后台任务 + 发送本地通知
+      if (isBackground) {
+        setBackgroundTask(null);
+        if (Platform.OS !== "web") {
+          Notifications.scheduleNotificationAsync({
+            content: {
+              title: "Your photos are ready! 📸",
+              body: `${images.length} AI-enhanced portraits have been generated.`,
+              data: { type: "generation_complete" },
+            },
+            trigger: null, // 立即发送
+          }).catch(() => {});
+        }
+      }
       if (currentHistoryIdRef.current) {
         const hid = currentHistoryIdRef.current;
         currentHistoryIdRef.current = null;
@@ -914,22 +1011,33 @@ export default function CameraScreen() {
           {/* 生成图网格 */}
           <Text style={resultStyles.tapHint}>Tap to enlarge</Text>
           <View style={resultStyles.grid}>
-            {generatedImages.map((uri: string, index: number) => (
-              <GeneratedImageCard
-                key={`done-${index}`}
-                uri={uri}
-                index={index}
-                onPress={() => handleOpenViewer(index)}
-                savedToApp={savedToAppSet.has(index)}
-              />
-            ))}
-            {generatedImages.length < 4 &&
-              [0, 1, 2, 3].slice(generatedImages.length).map((_, i) => (
-                <View key={`ph-${i}`} style={[resultStyles.gridItem, resultStyles.placeholder]}>
-                  <ActivityIndicator size="small" color={C.accent} />
-                  <Text style={resultStyles.placeholderText}>Generating…</Text>
-                </View>
-              ))}
+            {isRegeneratingAll
+              ? [0, 1, 2, 3].map((i) => (
+                  <View key={`regen-${i}`} style={[resultStyles.gridItem, resultStyles.placeholder]}>
+                    <ActivityIndicator size="small" color={C.accent} />
+                    <Text style={resultStyles.placeholderText}>Regenerating…</Text>
+                  </View>
+                ))
+              : (
+                <>
+                  {generatedImages.map((uri: string, index: number) => (
+                    <GeneratedImageCard
+                      key={`done-${index}`}
+                      uri={uri}
+                      index={index}
+                      onPress={() => handleOpenViewer(index)}
+                      savedToApp={savedToAppSet.has(index)}
+                    />
+                  ))}
+                  {generatedImages.length < 4 &&
+                    [0, 1, 2, 3].slice(generatedImages.length).map((_, i) => (
+                      <View key={`ph-${i}`} style={[resultStyles.gridItem, resultStyles.placeholder]}>
+                        <ActivityIndicator size="small" color={C.accent} />
+                        <Text style={resultStyles.placeholderText}>Generating…</Text>
+                      </View>
+                    ))}
+                </>
+              )}
           </View>
 
           {/* 底部操作 */}
@@ -1022,10 +1130,32 @@ export default function CameraScreen() {
           </View>
         </View>
 
-        {/* 顶部控件行：散热格栅 + 相册旋钮 */}
+        {/* 顶部控件行：用户头像 + 散热格栅 + 相册旋钮 */}
         <View style={cameraStyles.topControlRow}>
+          {/* 左侧：用户头像/登录入口 */}
+          <TouchableOpacity
+            onPress={() => isAuthenticated ? setGalleryVisible(true) : startOAuthLogin()}
+            activeOpacity={0.8}
+            style={cameraStyles.userAvatarBtn}
+          >
+            {isAuthenticated && user ? (
+              <View style={cameraStyles.userAvatarInner}>
+                <Text style={cameraStyles.userAvatarInitial}>
+                  {(user.name ?? user.email ?? "?").charAt(0).toUpperCase()}
+                </Text>
+              </View>
+            ) : (
+              <View style={cameraStyles.userAvatarInner}>
+                <Text style={cameraStyles.userAvatarIcon}>👤</Text>
+              </View>
+            )}
+            {!isAuthenticated && (
+              <View style={cameraStyles.userLoginDot} />
+            )}
+          </TouchableOpacity>
+
           {/* 中央散热格栅 */}
-          <RidgeBlock width={SCREEN_WIDTH * 0.55} height={40} />
+          <RidgeBlock width={SCREEN_WIDTH * 0.45} height={40} />
 
           {/* 右侧相册旋钮 */}
           <TouchableOpacity
@@ -1174,6 +1304,12 @@ const cameraStyles = StyleSheet.create({
   sideBtn: { width: 64, height: 64, borderRadius: 14, backgroundColor: C.surface, justifyContent: "center", alignItems: "center", gap: 4, shadowColor: C.black, shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.2, shadowRadius: 5, elevation: 4, borderWidth: 1, borderColor: C.border },
   sideBtnIcon: { fontSize: 22 },
   sideBtnLabel: { fontSize: 10, color: C.textMuted, fontWeight: "600", letterSpacing: 0.3 },
+  // 用户头像按钮
+  userAvatarBtn: { width: 44, height: 44, borderRadius: 22, position: "relative", justifyContent: "center", alignItems: "center" },
+  userAvatarInner: { width: 44, height: 44, borderRadius: 22, backgroundColor: C.knob, justifyContent: "center", alignItems: "center", shadowColor: C.black, shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.3, shadowRadius: 5, elevation: 6, borderWidth: 2, borderColor: C.bodyDark },
+  userAvatarInitial: { fontSize: 17, color: C.textLight, fontWeight: "700" },
+  userAvatarIcon: { fontSize: 20 },
+  userLoginDot: { position: "absolute", top: 0, right: 0, width: 12, height: 12, borderRadius: 6, backgroundColor: C.accent, borderWidth: 2, borderColor: C.body },
 });
 
 // ── 确认页样式 ──

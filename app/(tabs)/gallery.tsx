@@ -183,7 +183,7 @@ const cmpStyles = StyleSheet.create({
 
 // ── 相册主页 ──
 export default function GalleryScreen({ onClose }: { onClose?: () => void }) {
-  const { user, loading: authLoading } = useAuth();
+  const { user, loading: authLoading, logout } = useAuth();
   const [records, setRecords] = useState<HistoryRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedRecord, setSelectedRecord] = useState<HistoryRecord | null>(null);
@@ -200,6 +200,34 @@ export default function GalleryScreen({ onClose }: { onClose?: () => void }) {
   });
 
   const deleteRecordMutation = trpc.records.delete.useMutation();
+  const deleteAccountMutation = trpc.account.delete.useMutation();
+
+  const handleLogout = () => {
+    Alert.alert("Sign Out", "Are you sure you want to sign out?", [
+      { text: "Cancel", style: "cancel" },
+      { text: "Sign Out", style: "destructive", onPress: async () => {
+        await logout();
+      }},
+    ]);
+  };
+
+  const handleDeleteAccount = () => {
+    Alert.alert(
+      "Delete Account",
+      "This will permanently delete your account and all your photos. This action cannot be undone.",
+      [
+        { text: "Cancel", style: "cancel" },
+        { text: "Delete Account", style: "destructive", onPress: async () => {
+          try {
+            await deleteAccountMutation.mutateAsync();
+            await logout();
+          } catch (e) {
+            Alert.alert("Error", "Failed to delete account. Please try again.");
+          }
+        }},
+      ]
+    );
+  };
 
   // Sync server records to local state
   useEffect(() => {
@@ -297,6 +325,15 @@ export default function GalleryScreen({ onClose }: { onClose?: () => void }) {
           </View>
           <Text style={galStyles.emptyTitle}>No photos yet</Text>
           <Text style={galStyles.emptySub}>Take a photo and generate enhancements — they'll appear here automatically</Text>
+          {/* Account actions when empty */}
+          <View style={galStyles.accountActions}>
+            <TouchableOpacity onPress={handleLogout} style={galStyles.logoutBtn} activeOpacity={0.8}>
+              <Text style={galStyles.logoutBtnText}>Sign Out</Text>
+            </TouchableOpacity>
+            <TouchableOpacity onPress={handleDeleteAccount} style={galStyles.deleteAccountBtn} activeOpacity={0.8}>
+              <Text style={galStyles.deleteAccountBtnText}>Delete Account</Text>
+            </TouchableOpacity>
+          </View>
         </View>
       ) : (
         <FlatList
@@ -355,6 +392,16 @@ export default function GalleryScreen({ onClose }: { onClose?: () => void }) {
               </TouchableOpacity>
             </TouchableOpacity>
           )}
+          ListFooterComponent={user ? (
+            <View style={galStyles.accountActions}>
+              <TouchableOpacity onPress={handleLogout} style={galStyles.logoutBtn} activeOpacity={0.8}>
+                <Text style={galStyles.logoutBtnText}>Sign Out</Text>
+              </TouchableOpacity>
+              <TouchableOpacity onPress={handleDeleteAccount} style={galStyles.deleteAccountBtn} activeOpacity={0.8}>
+                <Text style={galStyles.deleteAccountBtnText}>Delete Account</Text>
+              </TouchableOpacity>
+            </View>
+          ) : null}
         />
       )}
 
@@ -419,4 +466,9 @@ const galStyles = StyleSheet.create({
   cardHint: { fontSize: 11, color: C.accent, fontWeight: "600" },
   deleteBtn: { position: "absolute", top: 8, right: 8, width: 22, height: 22, borderRadius: 11, backgroundColor: C.bodyDark, alignItems: "center", justifyContent: "center" },
   deleteBtnText: { fontSize: 10, color: C.textLight, fontWeight: "700" },
+  accountActions: { marginTop: 24, marginHorizontal: 16, marginBottom: 32, gap: 10 },
+  logoutBtn: { height: 46, borderRadius: 12, backgroundColor: C.surface, justifyContent: "center", alignItems: "center", borderWidth: 1.5, borderColor: C.border },
+  logoutBtnText: { fontSize: 14, color: C.text, fontWeight: "600" },
+  deleteAccountBtn: { height: 46, borderRadius: 12, backgroundColor: "transparent", justifyContent: "center", alignItems: "center", borderWidth: 1.5, borderColor: "#E53E3E" },
+  deleteAccountBtnText: { fontSize: 14, color: "#E53E3E", fontWeight: "600" },
 });
