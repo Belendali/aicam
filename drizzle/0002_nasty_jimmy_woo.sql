@@ -1,0 +1,1 @@
+ALTER TABLE `generation_records` MODIFY COLUMN `generatedImages` text NOT NULL DEFAULT ('[]');

@@ -16,6 +16,9 @@ import {
 import { useState, useCallback, useRef, useEffect } from "react";
 import { useFocusEffect } from "expo-router";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { useAuth } from "@/hooks/use-auth";
+import { trpc } from "@/lib/trpc";
+import { startOAuthLogin } from "@/constants/oauth";
 
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
 
@@ -180,11 +183,37 @@ const cmpStyles = StyleSheet.create({
 
 // ── 相册主页 ──
 export default function GalleryScreen({ onClose }: { onClose?: () => void }) {
+  const { user, loading: authLoading } = useAuth();
   const [records, setRecords] = useState<HistoryRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedRecord, setSelectedRecord] = useState<HistoryRecord | null>(null);
 
-  const loadHistory = async () => {
+  // Server-side records query (only when authenticated)
+  const serverRecordsQuery = trpc.records.list.useQuery(undefined, {
+    enabled: !!user,
+    refetchInterval: (query) => {
+      // Poll every 3s if any record is still generating
+      const data = query.state.data;
+      const hasIncomplete = Array.isArray(data) && data.some((r) => !r.isComplete);
+      return hasIncomplete ? 3000 : false;
+    },
+  });
+
+  const deleteRecordMutation = trpc.records.delete.useMutation();
+
+  // Sync server records to local state
+  useEffect(() => {
+    if (serverRecordsQuery.data) {
+      setRecords(serverRecordsQuery.data);
+      setLoading(false);
+    } else if (!user && !authLoading) {
+      setLoading(false);
+    }
+  }, [serverRecordsQuery.data, user, authLoading]);
+
+  // Also load local AsyncStorage records for backward compat (unauthenticated)
+  const loadLocalHistory = async () => {
+    if (user) return; // skip if authenticated
     try {
       const raw = await AsyncStorage.getItem(HISTORY_STORAGE_KEY);
       setRecords(raw ? JSON.parse(raw) : []);
@@ -195,15 +224,32 @@ export default function GalleryScreen({ onClose }: { onClose?: () => void }) {
     }
   };
 
-  useFocusEffect(useCallback(() => { loadHistory(); }, []));
+  useFocusEffect(useCallback(() => {
+    if (user) {
+      serverRecordsQuery.refetch();
+    } else {
+      loadLocalHistory();
+    }
+  }, [user]));
 
   const handleDelete = (id: string) => {
     Alert.alert("Delete Record", "Are you sure you want to delete this record?", [
       { text: "Cancel", style: "cancel" },
       { text: "Delete", style: "destructive", onPress: async () => {
-        const updated = records.filter((r) => r.id !== id);
-        setRecords(updated);
-        await AsyncStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(updated));
+        if (user) {
+          // Delete from server
+          try {
+            await deleteRecordMutation.mutateAsync({ recordId: parseInt(id, 10) });
+            setRecords((prev) => prev.filter((r) => r.id !== id));
+          } catch (e) {
+            Alert.alert("Error", "Failed to delete record");
+          }
+        } else {
+          // Delete from local storage
+          const updated = records.filter((r) => r.id !== id);
+          setRecords(updated);
+          await AsyncStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(updated));
+        }
       }},
     ]);
   };
@@ -229,7 +275,22 @@ export default function GalleryScreen({ onClose }: { onClose?: () => void }) {
           <Text style={galStyles.topCount}>{records.length}</Text>
       </View>
 
-      {records.length === 0 ? (
+      {!user ? (
+        // Not logged in — show sign-in prompt
+        <View style={[galStyles.fill, galStyles.center, { gap: 16, paddingHorizontal: 40 }]}>
+          <View style={galStyles.emptyIconWrap}>
+            <Text style={{ fontSize: 36 }}>🔒</Text>
+          </View>
+          <Text style={galStyles.emptyTitle}>Sign in to save your photos</Text>
+          <Text style={galStyles.emptySub}>Your AI-enhanced photos will be saved to your account and synced across devices.</Text>
+          <TouchableOpacity
+            onPress={() => startOAuthLogin()}
+            style={{ marginTop: 8, backgroundColor: C.accent, paddingHorizontal: 32, paddingVertical: 14, borderRadius: 28 }}
+          >
+            <Text style={{ color: C.white, fontWeight: "700", fontSize: 15 }}>Sign In</Text>
+          </TouchableOpacity>
+        </View>
+      ) : records.length === 0 ? (
         <View style={[galStyles.fill, galStyles.center, { gap: 12, paddingHorizontal: 40 }]}>
           <View style={galStyles.emptyIconWrap}>
             <Text style={{ fontSize: 36 }}>📷</Text>

@@ -7,6 +7,13 @@ import { publicProcedure, router } from "./_core/trpc";
 import { generateImage } from "./_core/imageGeneration";
 import { invokeLLM } from "./_core/llm";
 import { storageGetSignedUrl } from "./storage";
+import {
+  createGenerationRecord,
+  appendGeneratedImage,
+  markRecordComplete,
+  getRecordsByUserId,
+  deleteRecord,
+} from "./db";
 
 // 4 种变体配置：前 3 张快速生成，第 4 张高质量专业人像
 const VARIANTS: { prompt: string; quality: "low" | "medium" | "high" }[] = [
@@ -118,6 +125,7 @@ interface GenerationTask {
   images: string[];
   error?: string;
   createdAt: number;
+  dbRecordId?: number;  // DB record ID if user is authenticated
 }
 const tasks = new Map<string, GenerationTask>();
 
@@ -170,12 +178,23 @@ async function convertToPngBase64(imageUri: string): Promise<{ b64Json: string; 
 /**
  * 后台异步生成 4 张变体（不阻塞 HTTP 请求）
  */
-async function runGenerationTask(taskId: string, imageUri: string) {
+async function runGenerationTask(taskId: string, imageUri: string, userId?: number) {
   const task = tasks.get(taskId);
   if (!task) return;
 
   try {
     task.status = "processing";
+
+    // Create DB record if user is authenticated
+    if (userId) {
+      try {
+        const dbId = await createGenerationRecord(userId, imageUri);
+        task.dbRecordId = dbId;
+        console.log(`[AI] Created DB record ${dbId} for user ${userId}`);
+      } catch (e) {
+        console.warn("[AI] Failed to create DB record:", e);
+      }
+    }
 
     console.log("[AI] Converting image to PNG...");
     const { b64Json, mimeType } = await convertToPngBase64(imageUri);
@@ -207,11 +226,14 @@ async function runGenerationTask(taskId: string, imageUri: string) {
 
           if (result.url) {
             const key = result.url.replace(/^\/manus-storage\//, "");
+            let finalUrl = result.url;
             try {
-              const signedUrl = await storageGetSignedUrl(key);
-              task.images.push(signedUrl);
-            } catch {
-              task.images.push(result.url);
+              finalUrl = await storageGetSignedUrl(key);
+            } catch { /* use original url */ }
+            task.images.push(finalUrl);
+            // Persist to DB if record exists
+            if (task.dbRecordId) {
+              appendGeneratedImage(task.dbRecordId, finalUrl).catch(console.warn);
             }
             console.log(`[AI] Generated ${task.images.length}/4 variants (variant ${i + 1} ok on attempt ${attempt})`);
             success = true;
@@ -236,6 +258,9 @@ async function runGenerationTask(taskId: string, imageUri: string) {
     }
 
     task.status = "done";
+    if (task.dbRecordId) {
+      markRecordComplete(task.dbRecordId).catch(console.warn);
+    }
     console.log(`[AI] Task ${taskId} done, ${task.images.length} images generated`);
   } catch (err) {
     console.error(`[AI] Task ${taskId} failed:`, err);
@@ -263,7 +288,7 @@ export const appRouter = router({
           imageUri: z.string().min(1),
         })
       )
-      .mutation(async ({ input }) => {
+      .mutation(async ({ input, ctx }) => {
         cleanOldTasks();
         const taskId = `task_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
         tasks.set(taskId, {
@@ -274,7 +299,8 @@ export const appRouter = router({
         });
 
         // 后台异步执行，不 await
-        runGenerationTask(taskId, input.imageUri).catch(console.error);
+        const userId = ctx.user?.id;
+        runGenerationTask(taskId, input.imageUri, userId).catch(console.error);
 
         return { taskId };
       }),
@@ -294,7 +320,34 @@ export const appRouter = router({
         };
       }),
 
-    // 保留旧接口兼容（已废弃，前端改用 startGeneration + getTaskStatus）
+  }),
+
+  records: router({
+    // 获取当前用户的历史记录
+    list: publicProcedure.query(async ({ ctx }) => {
+      if (!ctx.user) return [];
+      const rows = await getRecordsByUserId(ctx.user.id);
+      return rows.map((r) => ({
+        id: String(r.id),
+        originalUri: r.originalUri,
+        generatedImages: JSON.parse(r.generatedImages || "[]") as string[],
+        isComplete: r.isComplete === 1,
+        createdAt: r.createdAt.toISOString(),
+      }));
+    }),
+
+    // 删除记录
+    delete: publicProcedure
+      .input(z.object({ recordId: z.number() }))
+      .mutation(async ({ input, ctx }) => {
+        if (!ctx.user) throw new Error("Not authenticated");
+        await deleteRecord(input.recordId, ctx.user.id);
+        return { success: true };
+      }),
+  }),
+
+  // 保留旧接口兼容（已废弃）
+  _legacy: router({
     generateVariants: publicProcedure
       .input(z.object({ imageUri: z.string().min(1) }))
       .mutation(async ({ input }) => {
