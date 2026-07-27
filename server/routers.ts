@@ -29,13 +29,13 @@ const VARIANTS: { prompt: string; quality: "low" | "medium" | "high" }[] = [
   },
   {
     quality: "low",
-    prompt: `Transform this photo into a cinematic portrait with dramatic visual impact.
-   Keep the person's face identity the same but elevate everything else:
-   - Lighting: apply dramatic Rembrandt-style side lighting with a strong key light sculpting the face, deep shadows on one side, and a bright rim light separating the subject from the background
-   - Background: replace or heavily blur the background into smooth cinematic bokeh with rich, moody tones (deep teal, warm amber, or dark charcoal)
-   - Posture: reframe to a close-up 3/4 portrait angle, chin slightly raised, gaze intense and directed at camera
-   - Color grade: apply a cinematic color grade — lifted blacks, desaturated midtones, warm highlights
-   The final result should look like a still from a prestige film or a luxury brand campaign.`,
+    prompt: `Edit this photo into a cinematic lifestyle portrait — keep the original background and setting exactly as-is, do not replace or remove it.
+   Enhance the scene with these changes only:
+   - Lighting: soften and warm the existing light, add a gentle golden-hour glow or soft window light that wraps around the subject naturally. Add subtle lens flare or light leak for atmosphere.
+   - Color grade: apply a warm, slightly faded film look — lifted shadows, soft warm highlights, gentle desaturation in midtones. Think Korean drama still or VSCO film aesthetic.
+   - Posture: relax the person's pose — chin slightly down, shoulders soft, a quiet natural expression or a gentle half-smile. The mood should feel calm, introspective, and real.
+   - Keep clothing, hair, face, and background location identical. Only enhance the light, mood, and color.
+   The result should feel like a candid moment from a slice-of-life film — beautiful but grounded, emotional but effortless.`,
   },
 ];
 
