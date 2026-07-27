@@ -12,6 +12,7 @@ import {
   Modal,
   FlatList,
   Animated,
+  TextInput,
 } from "react-native";
 import { useState, useRef, useCallback, useEffect } from "react";
 import { useFocusEffect } from "expo-router";
@@ -221,15 +222,36 @@ function ImageViewer({
   initialIndex,
   onClose,
   onSaveToSystem,
+  originalUri,
+  onRefined,
 }: {
   images: string[];
   initialIndex: number;
   onClose: () => void;
   onSaveToSystem: (uri: string, index: number) => void;
+  originalUri: string;
+  onRefined: (newUri: string, index: number) => void;
 }) {
   const [currentIndex, setCurrentIndex] = useState(initialIndex);
   const flatListRef = useRef<FlatList>(null);
   const fadeAnim = useRef(new Animated.Value(0)).current;
+  const [promptText, setPromptText] = useState("");
+  const [promptMode, setPromptMode] = useState<"refine" | "similar">("refine");
+  const [isRefining, setIsRefining] = useState(false);
+  const [promptOpen, setPromptOpen] = useState(false);
+
+  const refineMutation = trpc.refine.single.useMutation({
+    onSuccess: (data: { url: string }) => {
+      onRefined(data.url, currentIndex);
+      setIsRefining(false);
+      setPromptText("");
+      setPromptOpen(false);
+    },
+    onError: () => {
+      setIsRefining(false);
+      Alert.alert("Refinement Failed", "Please try again");
+    },
+  });
 
   useEffect(() => {
     Animated.timing(fadeAnim, { toValue: 1, duration: 200, useNativeDriver: true }).start();
@@ -240,6 +262,18 @@ function ImageViewer({
 
   const handleClose = () => {
     Animated.timing(fadeAnim, { toValue: 0, duration: 150, useNativeDriver: true }).start(onClose);
+  };
+
+  const handleRefine = () => {
+    if (!promptText.trim()) return;
+    setIsRefining(true);
+    if (Platform.OS !== "web") Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    refineMutation.mutate({
+      imageUri: images[currentIndex],
+      originalUri,
+      userPrompt: promptText.trim(),
+      mode: promptMode,
+    });
   };
 
   return (
@@ -264,18 +298,68 @@ function ImageViewer({
         }}
         renderItem={({ item }) => (
           <View style={{ width: SCREEN_WIDTH, height: SCREEN_HEIGHT, justifyContent: "center", alignItems: "center" }}>
-            <Image source={{ uri: item }} style={{ width: SCREEN_WIDTH, height: SCREEN_HEIGHT * 0.8 }} resizeMode="contain" />
+            {isRefining && (
+              <View style={viewerStyles.refiningOverlay}>
+                <ActivityIndicator size="large" color={C.accent} />
+                <Text style={viewerStyles.refiningText}>Refining…</Text>
+              </View>
+            )}
+            <Image source={{ uri: item }} style={{ width: SCREEN_WIDTH, height: SCREEN_HEIGHT * 0.75 }} resizeMode="contain" />
           </View>
         )}
       />
+
+      {/* 底部区域 */}
       <View style={viewerStyles.bottomBar}>
-        <TouchableOpacity
-          style={viewerStyles.saveBtn}
-          onPress={() => onSaveToSystem(images[currentIndex], currentIndex)}
-          activeOpacity={0.8}
-        >
-           <Text style={viewerStyles.saveBtnText}>↓  Save to Photos</Text>
-        </TouchableOpacity>
+        {/* 模式切换 + 保存 */}
+        <View style={viewerStyles.bottomRow}>
+          <TouchableOpacity
+            style={[viewerStyles.modeBtn, promptMode === "refine" && viewerStyles.modeBtnActive]}
+            onPress={() => { setPromptMode("refine"); setPromptOpen(true); }}
+            activeOpacity={0.8}
+          >
+            <Text style={[viewerStyles.modeBtnText, promptMode === "refine" && viewerStyles.modeBtnTextActive]}>✏  Refine</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[viewerStyles.modeBtn, promptMode === "similar" && viewerStyles.modeBtnActive]}
+            onPress={() => { setPromptMode("similar"); setPromptOpen(true); }}
+            activeOpacity={0.8}
+          >
+            <Text style={[viewerStyles.modeBtnText, promptMode === "similar" && viewerStyles.modeBtnTextActive]}>⟳  Similar</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={viewerStyles.saveBtn}
+            onPress={() => onSaveToSystem(images[currentIndex], currentIndex)}
+            activeOpacity={0.8}
+          >
+            <Text style={viewerStyles.saveBtnText}>↓</Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* Prompt 输入框 */}
+        {promptOpen && (
+          <View style={viewerStyles.promptRow}>
+            <TextInput
+              style={viewerStyles.promptInput}
+              placeholder={promptMode === "refine" ? "e.g. make the smile more natural…" : "e.g. more dramatic lighting…"}
+              placeholderTextColor={C.textMuted}
+              value={promptText}
+              onChangeText={setPromptText}
+              multiline={false}
+              returnKeyType="done"
+              onSubmitEditing={handleRefine}
+              editable={!isRefining}
+            />
+            <TouchableOpacity
+              style={[viewerStyles.promptSendBtn, (!promptText.trim() || isRefining) && { opacity: 0.4 }]}
+              onPress={handleRefine}
+              disabled={!promptText.trim() || isRefining}
+              activeOpacity={0.8}
+            >
+              <Text style={viewerStyles.promptSendText}>→</Text>
+            </TouchableOpacity>
+          </View>
+        )}
       </View>
     </Animated.View>
   );
@@ -286,9 +370,20 @@ const viewerStyles = StyleSheet.create({
   counter: { fontSize: 14, color: C.textLight, fontWeight: "600" },
   closeBtn: { width: 36, height: 36, borderRadius: 18, backgroundColor: "rgba(255,255,255,0.15)", justifyContent: "center", alignItems: "center" },
   closeBtnText: { fontSize: 16, color: C.white, fontWeight: "700" },
-  bottomBar: { position: "absolute", bottom: 0, left: 0, right: 0, paddingBottom: Platform.OS === "web" ? 32 : 52, paddingHorizontal: 24, alignItems: "center" },
-  saveBtn: { backgroundColor: C.accent, paddingHorizontal: 32, paddingVertical: 14, borderRadius: 28, shadowColor: C.black, shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.4, shadowRadius: 6, elevation: 6 },
-  saveBtnText: { fontSize: 15, color: C.white, fontWeight: "700", letterSpacing: 0.5 },
+  bottomBar: { position: "absolute", bottom: 0, left: 0, right: 0, paddingBottom: Platform.OS === "web" ? 32 : 52, paddingHorizontal: 16, gap: 10 },
+  bottomRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+  modeBtn: { flex: 1, paddingVertical: 11, borderRadius: 22, backgroundColor: "rgba(255,255,255,0.12)", alignItems: "center" },
+  modeBtnActive: { backgroundColor: C.accent },
+  modeBtnText: { fontSize: 13, color: "rgba(255,255,255,0.7)", fontWeight: "600" },
+  modeBtnTextActive: { color: C.white },
+  saveBtn: { width: 44, height: 44, borderRadius: 22, backgroundColor: "rgba(255,255,255,0.15)", justifyContent: "center", alignItems: "center" },
+  saveBtnText: { fontSize: 18, color: C.white, fontWeight: "700" },
+  promptRow: { flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: "rgba(255,255,255,0.08)", borderRadius: 16, paddingHorizontal: 12, paddingVertical: 4 },
+  promptInput: { flex: 1, color: C.white, fontSize: 14, paddingVertical: 10 },
+  promptSendBtn: { width: 36, height: 36, borderRadius: 18, backgroundColor: C.accent, justifyContent: "center", alignItems: "center" },
+  promptSendText: { fontSize: 16, color: C.white, fontWeight: "700" },
+  refiningOverlay: { ...StyleSheet.absoluteFillObject, zIndex: 10, justifyContent: "center", alignItems: "center", backgroundColor: "rgba(0,0,0,0.55)", gap: 12 },
+  refiningText: { color: C.textLight, fontSize: 15, fontWeight: "600" },
 });
 
 // ── 单张生成图卡片 ──
@@ -347,6 +442,9 @@ export default function CameraScreen() {
   const [viewerVisible, setViewerVisible] = useState(false);
   const [viewerInitialIndex, setViewerInitialIndex] = useState(0);
   const currentHistoryIdRef = useRef<string | null>(null);
+  const [setPromptOpen, setSetPromptOpen] = useState(false);
+  const [setPromptText, setSetPromptText] = useState("");
+  const [isRegeneratingAll, setIsRegeneratingAll] = useState(false);
 
   // Loading 动画
   const spinAnim = useRef(new Animated.Value(0)).current;
@@ -411,6 +509,20 @@ export default function CameraScreen() {
     onError: () => {
       setFlowState("confirm");
       Alert.alert("Submission Failed", "Please check your network connection and try again");
+    },
+  });
+
+  const refineSetMutation = trpc.refine.set.useMutation({
+    onSuccess: (data) => {
+      setGeneratedImages(data.urls);
+      setIsRegeneratingAll(false);
+      setSetPromptText("");
+      setSetPromptOpen(false);
+      if (Platform.OS !== "web") Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    },
+    onError: () => {
+      setIsRegeneratingAll(false);
+      Alert.alert("Regeneration Failed", "Please try again");
     },
   });
 
@@ -830,6 +942,50 @@ export default function CameraScreen() {
             <TouchableOpacity onPress={handleRetake} style={resultStyles.retakeBtn} activeOpacity={0.8}>
               <Text style={resultStyles.retakeBtnText}>New Photo</Text>
             </TouchableOpacity>
+
+            {/* Regenerate All with prompt */}
+            <TouchableOpacity
+              style={resultStyles.regenBtn}
+              onPress={() => setSetPromptOpen((v) => !v)}
+              activeOpacity={0.8}
+            >
+              <Text style={resultStyles.regenBtnText}>✦  Regenerate All</Text>
+            </TouchableOpacity>
+            {setPromptOpen && (
+              <View style={resultStyles.setPromptRow}>
+                <TextInput
+                  style={resultStyles.setPromptInput}
+                  placeholder="Describe the style you want for all 4 images…"
+                  placeholderTextColor={C.textMuted}
+                  value={setPromptText}
+                  onChangeText={setSetPromptText}
+                  multiline={false}
+                  returnKeyType="done"
+                  editable={!isRegeneratingAll}
+                  onSubmitEditing={() => {
+                    if (!setPromptText.trim() || isRegeneratingAll) return;
+                    setIsRegeneratingAll(true);
+                    if (Platform.OS !== "web") Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+                    refineSetMutation.mutate({ imageUri: capturedUri ?? "", userPrompt: setPromptText.trim() });
+                  }}
+                />
+                <TouchableOpacity
+                  style={[resultStyles.setPromptSendBtn, (!setPromptText.trim() || isRegeneratingAll) && { opacity: 0.4 }]}
+                  disabled={!setPromptText.trim() || isRegeneratingAll}
+                  onPress={() => {
+                    if (!setPromptText.trim() || isRegeneratingAll) return;
+                    setIsRegeneratingAll(true);
+                    if (Platform.OS !== "web") Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+                    refineSetMutation.mutate({ imageUri: capturedUri ?? "", userPrompt: setPromptText.trim() });
+                  }}
+                  activeOpacity={0.8}
+                >
+                  {isRegeneratingAll
+                    ? <ActivityIndicator size="small" color={C.white} />
+                    : <Text style={resultStyles.setPromptSendText}>→</Text>}
+                </TouchableOpacity>
+              </View>
+            )}
           </View>
         </ScrollView>
 
@@ -840,6 +996,12 @@ export default function CameraScreen() {
             initialIndex={viewerInitialIndex}
             onClose={() => setViewerVisible(false)}
             onSaveToSystem={handleSaveToSystem}
+            originalUri={capturedUri ?? ""}
+            onRefined={(newUri, idx) => {
+              const updated = [...generatedImages];
+              updated[idx] = newUri;
+              setGeneratedImages(updated);
+            }}
           />
         )}
       </View>
@@ -1135,4 +1297,10 @@ const resultStyles = StyleSheet.create({
   saveAllBtnText: { fontSize: 15, color: C.white, fontWeight: "700", letterSpacing: 0.3 },
   retakeBtn: { height: 48, borderRadius: 14, backgroundColor: C.surface, justifyContent: "center", alignItems: "center", borderWidth: 1.5, borderColor: C.border },
   retakeBtnText: { fontSize: 14, color: C.text, fontWeight: "600" },
+  regenBtn: { height: 44, borderRadius: 14, backgroundColor: "transparent", justifyContent: "center", alignItems: "center", borderWidth: 1.5, borderColor: C.accent },
+  regenBtnText: { fontSize: 13, color: C.accent, fontWeight: "700", letterSpacing: 0.3 },
+  setPromptRow: { flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: C.surface, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 4, borderWidth: 1, borderColor: C.border },
+  setPromptInput: { flex: 1, color: C.text, fontSize: 14, paddingVertical: 10 },
+  setPromptSendBtn: { width: 36, height: 36, borderRadius: 18, backgroundColor: C.accent, justifyContent: "center", alignItems: "center" },
+  setPromptSendText: { fontSize: 16, color: C.white, fontWeight: "700" },
 });

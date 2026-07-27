@@ -178,7 +178,7 @@ async function convertToPngBase64(imageUri: string): Promise<{ b64Json: string; 
 /**
  * 后台异步生成 4 张变体（不阻塞 HTTP 请求）
  */
-async function runGenerationTask(taskId: string, imageUri: string, userId?: number) {
+async function runGenerationTask(taskId: string, imageUri: string, userId?: number, userPromptPrefix?: string) {
   const task = tasks.get(taskId);
   if (!task) return;
 
@@ -207,21 +207,25 @@ async function runGenerationTask(taskId: string, imageUri: string, userId?: numb
     const personType = await detectPersonCount(b64Json);
     const selectedVariants = personType === "group" ? GROUP_VARIANTS : VARIANTS;
     console.log(`[AI] Using ${personType === "group" ? "GROUP" : "SINGLE"} prompts`);
+    // If user provided a custom prompt prefix, prepend it to each variant
+    const finalVariants = userPromptPrefix
+      ? selectedVariants.map((v) => ({ ...v, prompt: `Additional instruction from user: ${userPromptPrefix}\n\n${v.prompt}` }))
+      : selectedVariants;
 
     // 逐张生成（避免并发超时），每张最多重试 3 次
     const MAX_RETRIES = 3;
     const RETRY_DELAY_MS = 2000;
 
-    for (let i = 0; i < VARIANTS.length; i++) {
+    for (let i = 0; i < finalVariants.length; i++) {
       let success = false;
       for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
         try {
           console.log(`[AI] variant ${i + 1} attempt ${attempt}/${MAX_RETRIES}...`);
           const result = await generateImage({
-            prompt: selectedVariants[i].prompt,
+            prompt: finalVariants[i].prompt,
             originalImages,
             model: "MODEL_GPT_IMAGE_2",
-            quality: selectedVariants[i].quality,
+            quality: finalVariants[i].quality,
           });
 
           if (result.url) {
@@ -343,6 +347,71 @@ export const appRouter = router({
         if (!ctx.user) throw new Error("Not authenticated");
         await deleteRecord(input.recordId, ctx.user.id);
         return { success: true };
+      }),
+  }),
+
+  refine: router({
+    // 单张图微调：基于现有图片 + 用户 prompt 生成新版本
+    single: publicProcedure
+      .input(z.object({
+        imageUri: z.string().min(1),       // 当前这张图的 URL
+        originalUri: z.string().min(1),   // 原始拍摄照片 URL
+        userPrompt: z.string().min(1),    // 用户输入的调整指令
+        mode: z.enum(["refine", "similar"]).default("refine"), // refine=微调, similar=再来一张
+      }))
+      .mutation(async ({ input }) => {
+        const basePrompt = input.mode === "similar"
+          ? `Create a new variation of this photo that is similar in style and composition. ${input.userPrompt}. Keep the person's face, clothing, and background consistent with the original.`
+          : `Edit this photo based on the following instruction: ${input.userPrompt}. Keep the person's face, clothing, and background consistent unless explicitly asked to change them.`;
+
+        const { b64Json, mimeType } = await convertToPngBase64(input.imageUri);
+        const result = await generateImage({
+          prompt: basePrompt,
+          originalImages: [{ b64Json, mimeType }],
+          model: "MODEL_GPT_IMAGE_2",
+          quality: "low",
+        });
+        if (!result.url) throw new Error("Generation failed");
+        let finalUrl = result.url;
+        try {
+          const key = result.url.replace(/^\/manus-storage\//, "");
+          finalUrl = await storageGetSignedUrl(key);
+        } catch { /* use original url */ }
+        return { url: finalUrl };
+      }),
+
+    // 整套重生成：基于原始照片 + 用户 prompt 同步生成所有 4 张并返回 urls
+    set: publicProcedure
+      .input(z.object({
+        imageUri: z.string().min(1),   // 原始拍摄照片 URL
+        userPrompt: z.string().min(1), // 用户输入的全局调整指令
+      }))
+      .mutation(async ({ input }) => {
+        const { b64Json, mimeType } = await convertToPngBase64(input.imageUri);
+        const originalImages = [{ b64Json, mimeType }];
+        const results = await Promise.allSettled(
+          VARIANTS.map((v) =>
+            generateImage({
+              prompt: `${input.userPrompt}. ${v.prompt}`,
+              originalImages,
+              model: "MODEL_GPT_IMAGE_2",
+              quality: v.quality,
+            })
+          )
+        );
+        const urls: string[] = [];
+        for (const result of results) {
+          if (result.status === "fulfilled" && result.value.url) {
+            const key = result.value.url.replace(/^\/manus-storage\//, "");
+            try {
+              urls.push(await storageGetSignedUrl(key));
+            } catch {
+              urls.push(result.value.url);
+            }
+          }
+        }
+        if (urls.length === 0) throw new Error("All generations failed");
+        return { urls };
       }),
   }),
 
