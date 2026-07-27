@@ -12,29 +12,30 @@ const VARIANTS: { prompt: string; quality: "low" | "medium" | "high" }[] = [
   {
     quality: "low",
     prompt: `Edit this photo: keep the background, clothing, hair, and face features exactly the same.
-   Only improve the person's pose to be confident and photogenic: stand tall, shoulders back, weight balanced, arms relaxed at sides.
-   Change the expression to a natural, warm smile with relaxed eyes.`,
+   Improve the person's pose to be visibly more confident and attractive: stand tall with perfect posture, shoulders back and relaxed, chin slightly lifted, weight balanced on one leg for a natural S-curve.
+   Transform the expression into a genuinely beautiful, radiant smile — eyes slightly crinkled with warmth, face fully relaxed and glowing. Make the person look their most photogenic self.`,
   },
   {
     quality: "low",
     prompt: `Edit this photo: keep the background, clothing, hair, and face features exactly the same.
-   Only improve the person's pose to be relaxed and casual: one hand lightly in pocket, slight weight shift to one side, natural candid stance.
-   Change the expression to a genuine subtle smile, eyes bright and engaged.`,
+   Give the person a lively, energetic pose: one hand casually touching hair or resting on hip, body angled slightly to the side, weight shifted to create a natural dynamic stance.
+   Expression should be a bright, playful smile — eyes sparkling, full of personality and charm. The overall vibe should feel spontaneous and full of life.`,
   },
   {
     quality: "low",
     prompt: `Edit this photo: keep the background, clothing, hair, and face features exactly the same.
-   Only improve the person's pose to be dynamic: slight 3/4 body turn toward camera, chin slightly down, upright and confident posture.
-   Change the expression to calm and composed with a soft approachable look.`,
+   Pose the person in a sophisticated 3/4 turn: body angled away from camera, face turned back toward lens, chin slightly down and tilted, one shoulder slightly forward.
+   Expression should be calm, poised, and quietly confident — a soft composed look with a hint of a smile. The result should feel elegant and effortlessly stylish.`,
   },
   {
     quality: "low",
-    prompt: `Edit this photo into a professional editorial portrait.
-   Keep the person's face and clothing exactly the same.
-   Apply a shallow depth-of-field effect: blur the background with soft bokeh, keep the subject sharp.
-   Add cinematic side lighting that sculpts the face with subtle shadows and a gentle rim light on the shoulder.
-   Adjust posture: chin slightly lifted, shoulders back, body at a slight 3/4 angle to camera.
-   The result should look like a high-end fashion magazine cover shot.`,
+    prompt: `Transform this photo into a cinematic portrait with dramatic visual impact.
+   Keep the person's face identity the same but elevate everything else:
+   - Lighting: apply dramatic Rembrandt-style side lighting with a strong key light sculpting the face, deep shadows on one side, and a bright rim light separating the subject from the background
+   - Background: replace or heavily blur the background into smooth cinematic bokeh with rich, moody tones (deep teal, warm amber, or dark charcoal)
+   - Posture: reframe to a close-up 3/4 portrait angle, chin slightly raised, gaze intense and directed at camera
+   - Color grade: apply a cinematic color grade — lifted blacks, desaturated midtones, warm highlights
+   The final result should look like a still from a prestige film or a luxury brand campaign.`,
   },
 ];
 
